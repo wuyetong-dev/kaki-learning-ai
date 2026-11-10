@@ -18,6 +18,7 @@ truth is what actually ran).
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -461,24 +462,63 @@ def _build_closure_counter_judge_source(source: str, nonce: str) -> str:
     ) % (safe_exports, denied, _normalize_source(source), nonce)
 
 
-def run_private_closure_counter_judge(source: str, timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> PrivateJudgeResult:
+def _build_function_judge_source(source: str, nonce: str, function_name: str, cases: list[dict]) -> str:
+    # Keep test data in the trusted outer namespace. The learner cannot import,
+    # inspect attributes, or obtain globals; stdout is not the judge protocol.
+    allowed = "abs all any bool dict enumerate filter float int isinstance iter len list map max min next print range reversed round set slice sorted str sum tuple zip Exception RuntimeError ValueError TypeError ZeroDivisionError"
+    return (
+        "import builtins as b, io, sys, json, copy\n"
+        f"g={{'__builtins__': {{n:getattr(b,n) for n in {allowed!r}.split()}}, '__name__':'__learner__'}}\n"
+        "out, err = sys.stdout, sys.stderr\n"
+        "sys.stdout, sys.stderr = io.StringIO(), io.StringIO()\n"
+        "passed=0\nerror=''\n"
+        "try:\n"
+        f"    exec(compile({source!r}, '<code_lab_submission>', 'exec'),g,None)\n"
+        f"    fn=g.get({function_name!r})\n"
+        "    if not b.callable(fn): raise TypeError('required function missing')\n"
+        f"    for case in json.loads({json.dumps(cases, ensure_ascii=True)!r}):\n"
+        "        try:\n"
+        "            actual=fn(*copy.deepcopy(case['args']))\n"
+        "            if b.type(actual) is b.type(case['expected']) and actual == case['expected']: passed+=1\n"
+        "        except b.BaseException as exc:\n"
+        "            error=b.type(exc).__name__\n"
+        "except b.BaseException as exc:\n"
+        "    error=b.type(exc).__name__\n"
+        "finally:\n"
+        "    sys.stdout,sys.stderr=out,err\n"
+        f"out.write({nonce!r}+'|'+b.str(passed)+'|{len(cases)}|'+error+'\\n')\n"
+        "out.flush()\n"
+    )
+
+
+def run_private_closure_counter_judge(source: str, timeout_sec: float = DEFAULT_TIMEOUT_SEC, *, function_name: str | None = None, cases: list[dict] | None = None) -> PrivateJudgeResult:
     """Use the existing bounded subprocess runner in private-judge mode."""
     started = time.time()
+    tests_total = 3
+    if function_name is not None:
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", function_name) or not isinstance(cases, list) or not 3 <= len(cases) <= 8:
+            raise ValueError("invalid function judge contract")
+        encoded_cases = json.dumps(cases, allow_nan=False)
+        if len(encoded_cases) > 16000 or any(not isinstance(c, dict) or not isinstance(c.get('args'), list) or 'expected' not in c for c in cases):
+            raise ValueError("invalid function judge cases")
+        tests_total = len(cases)
     normalized = _normalize_source(source)
     if len(normalized.encode("utf-8")) > MAX_SOURCE_BYTES or _resolve_line_count(normalized) > MAX_LINES:
-        return PrivateJudgeResult(3, 0, 1, False, 0, "source_too_long", "submission source exceeds limits")
+        return PrivateJudgeResult(tests_total, 0, 1, False, 0, "source_too_long", "submission source exceeds limits")
     try:
         allowed, reason = _private_judge_source_allowed(normalized)
     except CodeSecurityError as exc:
         allowed, reason = False, str(exc)
     if not allowed:
         category = reason.split(":", 1)[0] or "unsupported_submission"
-        return PrivateJudgeResult(3, 0, 1, False, 0, category, reason)
+        return PrivateJudgeResult(tests_total, 0, 1, False, 0, category, reason)
     nonce = uuid.uuid4().hex
     proc = None
     path = None
     try:
-        proc, path = _launch_subprocess(_build_closure_counter_judge_source(normalized, nonce), timeout_sec)
+        wrapper = (_build_function_judge_source(normalized, nonce, function_name, cases)
+                   if function_name is not None else _build_closure_counter_judge_source(normalized, nonce))
+        proc, path = _launch_subprocess(wrapper, timeout_sec)
         try:
             stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout_sec)
             timed_out = False
@@ -487,7 +527,7 @@ def run_private_closure_counter_judge(source: str, timeout_sec: float = DEFAULT_
             proc.kill()
             stdout_bytes, stderr_bytes = proc.communicate(timeout=1.0)
     except Exception as exc:
-        return PrivateJudgeResult(3, 0, 1, False, int((time.time() - started) * 1000), "spawn_failed", str(exc))
+        return PrivateJudgeResult(tests_total, 0, 1, False, int((time.time() - started) * 1000), "spawn_failed", str(exc))
     finally:
         if path:
             try:
@@ -496,18 +536,18 @@ def run_private_closure_counter_judge(source: str, timeout_sec: float = DEFAULT_
                 pass
     duration_ms = int((time.time() - started) * 1000)
     if timed_out:
-        return PrivateJudgeResult(3, 0, int(proc.returncode or 1), True, duration_ms, "timeout", "submission judge timed out")
+        return PrivateJudgeResult(tests_total, 0, int(proc.returncode or 1), True, duration_ms, "timeout", "submission judge timed out")
     stdout = (stdout_bytes or b"").decode("utf-8", errors="replace").strip().splitlines()
     exact = [line for line in stdout if line.startswith(nonce + "|")]
     if int(proc.returncode or 0) != 0 or len(exact) != 1:
-        return PrivateJudgeResult(3, 0, int(proc.returncode or 1), False, duration_ms, "judge_protocol_error", "private judge result unavailable")
+        return PrivateJudgeResult(tests_total, 0, int(proc.returncode or 1), False, duration_ms, "judge_protocol_error", "private judge result unavailable")
     parts = exact[0].split("|", 3)
     try:
         passed, total = int(parts[1]), int(parts[2])
     except (IndexError, ValueError):
-        return PrivateJudgeResult(3, 0, 1, False, duration_ms, "judge_protocol_error", "private judge result invalid")
-    if total != 3 or not 0 <= passed <= total:
-        return PrivateJudgeResult(3, 0, 1, False, duration_ms, "judge_protocol_error", "private judge result invalid")
+        return PrivateJudgeResult(tests_total, 0, 1, False, duration_ms, "judge_protocol_error", "private judge result invalid")
+    if total != tests_total or not 0 <= passed <= total:
+        return PrivateJudgeResult(tests_total, 0, 1, False, duration_ms, "judge_protocol_error", "private judge result invalid")
     runtime_name = parts[3] if len(parts) > 3 else ""
     return PrivateJudgeResult(total, passed, 0 if not runtime_name else 1, False, duration_ms, "ok" if not runtime_name else "runtime_error", runtime_name)
 

@@ -89,9 +89,41 @@ export function applyTideVoiceContract(raw: string) {
  * 和板面重复的内容。但它**不再**被投影成右栏 Sidecar：板上的东西现在由黑板
  * 自己画出来，正文里不该有第二份。
  */
+// 黑板协议在上下文里是被当作一条伪 assistant 消息插进去的，模型偶尔会顺着它
+// 往下写，把"格式要求"本身当成回答发给学生。协议文字一律不进正文：板书仍由
+// [blackboard] 单独解析，这里只负责把不该被看见的指令行丢掉。
+const INTERNAL_DIRECTIVE_LINES = [
+  /^\s*当本回答讲解知识点/,
+  /^\s*讲题目时[，,]\s*板书第一行写/,
+  /^\s*需要图形时在板书内加一行指令/,
+  /^\s*图\s*[:：]\s*(?:柱状图|饼图|折线图|三角形|圆|运动轨迹)/,
+  /^\s*讲解图形时用「标注/,
+  /^\s*只有讲解值得上黑板的内容才输出板书/,
+  /^\s*邀请学生上黑板书写时/,
+  /^\s*学生提交后先给口语化确认语/,
+  /^\s*要收回书写权继续讲解时/,
+];
+
+/**
+ * 模型偶尔会把黑板协议本身当成回答续写出来。凡是给学生看的地方——正文、侧栏摘要、
+ * 推送预览——都必须先过这一层，否则内部指令就会漏到学生眼前。
+ */
+export function stripInternalDirective(raw: string) {
+  const withoutTags = String(raw || '')
+    .replace(/\[系统能力[：:][\s\S]*?\]/g, '')
+    .replace(/\[control\s*:\s*(?:student|ai)\]/gi, '');
+  return withoutTags
+    .split('\n')
+    .filter((line) => !INTERNAL_DIRECTIVE_LINES.some((pattern) => pattern.test(line)))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function extractBlackboard(raw: string) {
-  const visible = raw.replace(BLACKBOARD, '').replace(BLACKBOARD_XML, '');
-  return { visible: visible.trim(), blocked: BLACKBOARD.test(raw) || BLACKBOARD_XML.test(raw) };
+  const source = stripInternalDirective(raw);
+  const visible = source.replace(BLACKBOARD, '').replace(BLACKBOARD_XML, '');
+  return { visible: visible.trim(), blocked: BLACKBOARD.test(source) || BLACKBOARD_XML.test(source) };
 }
 
 function attribute(source: string, name: string) {
@@ -236,7 +268,7 @@ export function projectTideMoment(messages: TideMessage[]): TideMoment {
     };
   }
 
-  const voiced = applyTideVoiceContract(currentAssistant.content);
+  const voiced = applyTideVoiceContract(stripInternalDirective(currentAssistant.content));
   const tideContract = extractTideContract(voiced);
   if (tideContract.matched) {
     return {

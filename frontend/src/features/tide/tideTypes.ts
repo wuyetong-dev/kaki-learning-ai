@@ -143,7 +143,7 @@ export interface DaryaConversationAction {
   action_key: string;
   source_message_id: string;
   assistant_message_id: string;
-  kind: 'HANDOUT' | 'PRACTICAL_GUIDE' | 'ASSESSMENT' | 'CODE_LAB' | 'PRESENTATION' | 'MINDMAP' | 'VIDEO' | 'STORYBOOK' | 'DEMONSTRATE';
+  kind: 'HANDOUT' | 'PRACTICAL_GUIDE' | 'ASSESSMENT' | 'CODE_LAB' | 'PRESENTATION' | 'MINDMAP' | 'VIDEO' | 'STORYBOOK' | 'DEMONSTRATE' | 'AUDIO_LESSON' | 'FLASHCARDS';
   status: 'planned' | 'preparing' | 'reviewing' | 'ready' | 'failed';
   assistant_response: string;
   reason: string;

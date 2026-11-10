@@ -57,7 +57,7 @@ Pillow>=10.0.0
 pdfplumber>=0.10.0
 PyMuPDF>=1.23.0
 python-docx>=1.1.0
-edge-tts==7.2.8
+edge-tts==7.3.1
 
 # Editable PPTX export for the dual-theme presentation contract
 # (services/workspace_presentations.py imports pptx at export time)

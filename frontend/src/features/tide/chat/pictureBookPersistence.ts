@@ -28,6 +28,9 @@ export interface PictureBookSaveOutcome {
   pageCount: number;
   /** Illustrations that could not be inlined and stay as remote links. */
   remoteImages: number;
+  unillustratedPages: number;
+  illustrationsIncomplete: boolean;
+  readerArtifact: Record<string, unknown>;
 }
 
 function blobToDataUri(blob: Blob): Promise<string> {
@@ -77,6 +80,7 @@ function toStorageShape(raw: Record<string, unknown>): Record<string, unknown> {
     difficulty: raw.difficulty,
     summary: raw.summary,
     thinking_question: raw.thinking_question,
+    illustration_note: raw.illustration_note,
     cover_image: raw.cover_image ?? null,
     pages: pages.map((page) => {
       const entry = asRecord(page);
@@ -86,7 +90,9 @@ function toStorageShape(raw: Record<string, unknown>): Record<string, unknown> {
         content: entry.content,
         stage_label: entry.stage_label,
         fact: entry.fact,
+        line: entry.line,
         image_url: entry.image_url ?? null,
+        image_fallback_reason: entry.image_fallback_reason,
       };
     }),
     quiz: quiz.map((item) => {
@@ -143,10 +149,19 @@ export async function persistGeneratedPictureBook(options: {
     book,
     thread_id: options.threadId ? String(options.threadId) : undefined,
   });
+  if (!saved.book || !Array.isArray(saved.book.pages)) throw new Error('绘本保存回执缺少最终正文，请从我的资料重新打开。');
+  const acceptedQuiz = Array.isArray(saved.book.quiz) ? saved.book.quiz.map((entry) => {
+    const item = asRecord(entry);
+    const options = Array.isArray(item.options) ? item.options : [];
+    return { ...item, answer: typeof item.answer === 'number' ? item.answer : options.indexOf(item.answer) };
+  }) : [];
   return {
     artifactId: Number(saved.artifact_id),
     title: String(saved.title || book.title || '教学绘本'),
     pageCount: pages.length,
     remoteImages,
+    unillustratedPages: Number(saved.unillustrated_pages ?? pages.filter((page) => !page.image_url).length),
+    illustrationsIncomplete: saved.status === 'partial',
+    readerArtifact: { ...asRecord(options.artifact), ...saved.book, quiz: acceptedQuiz },
   };
 }

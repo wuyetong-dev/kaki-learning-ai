@@ -1,94 +1,115 @@
-# 柿子智学 · KAKI Learning AI 学习平台
+# KAKI Learning AI · 个性化 AI 学习平台
 
-> AI 驱动的个性化学习系统：对话式学习 + 自适应学习路线 + 沉浸式冒险游戏化 + 教学视频生成 + 完整管理后台。
+> 一个多智能体驱动的学习系统：对话式学习 + 自适应学习路线 + 沉浸式冒险游戏 + 教学视频生成 + 完整管理后台。
 
-一个**全栈 AI 学习产品**：学生端以"对话式学习 + 个性化学习路线"为核心，内置沉浸式冒险学习游戏、画图对话、教学视频生成等能力；管理端提供完整的用户/学习/内容/系统运营视图。前端 React (Vite + TypeScript + Ant Design)，后端 FastAPI (Python)，深度集成 DeepSeek 等 LLM 与本地 ASR/语音能力。
+**这个项目的核心不是"接个大模型做个聊天框"，而是解决一个问题：怎么让 AI 真的知道一个学生现在卡在哪。**
+
+前端 React 18 + Vite + TypeScript + Ant Design，后端 FastAPI + Python，
+深度集成 DeepSeek 等 LLM。双主题视觉体系（柿子暖纸 / 海岸蓝灰）。
 
 ---
 
-## ✨ 核心功能
+## 核心功能
 
 | 模块 | 说明 |
 |---|---|
-| 🧠 AI 对话学习 | 基于大模型的多轮对话辅导，支持上传资料、OCR、语音输入 |
-| 🗺️ 个性化学习路线 | 依据学习状态动态规划路线，证据驱动调整（"为什么这样学"） |
-| 🎮 沉浸式冒险学习 | 场景化游戏机制：动态地点、自由选路、答错补救、Boss 挑战、奖励与结算 |
-| 🖼️ 画图对话学习 | 注册画像引导 + 绘本式学习对话 |
-| 🎬 教学视频生成 | 云端视频生成（文生视频），代码实验室 |
-| 📊 管理后台 | 用户管理、学习质量、任务下发、公告、系统状态与审计（学生/管理双主题） |
-| 🔍 搜索与证据 | 学习资料检索，回答附「资料依据」卡片，引用来源可溯 |
-| 🎨 双主题 | KAKI（柿子暖纸）与 Ocean（海岸蓝灰）两套视觉体系 |
+| **AI 对话学习** | 多轮对话辅导，支持上传资料、OCR、语音输入 |
+| **个性化学习路线** | 依据学习状态动态规划，证据驱动调整——能回答"为什么这样学" |
+| **沉浸式冒险学习** | 场景化游戏机制：动态地点、自由选路、答错补救、Boss 挑战、奖励结算 |
+| **画图对话学习** | 注册画像引导 + 绘本式学习对话 |
+| **教学视频生成** | 云端文生视频、代码实验室 |
+| **搜索与证据** | 学习资料检索，回答附「资料依据」卡片，来源可溯 |
+| **管理后台** | 用户、学习质量、任务下发、公告、系统状态与审计 |
+| **双主题** | KAKI（柿子暖纸）与 Ocean（海岸蓝灰）两套视觉体系 |
 
-## 🖼️ 界面预览
+## 快速开始
 
-| 登录页 | AI 对话主界面 |
-|---|---|
-| ![登录](screenshots/UI_LOGIN_KAKI_1600.png) | ![AI 对话](screenshots/UI_DARYA_MAIN_1600.png) |
+**环境要求**：Python 3.11、Node.js 20+
 
-| 学习路线 | 学习资料/产物 |
-|---|---|
-| ![学习路线](screenshots/UI_ACTIVE_ROUTE_1600.png) | ![资料产物](screenshots/UI_ARTIFACT_BEST_1600.png) |
-
-| 练习与测评 | 搜索与证据 |
-|---|---|
-| ![测评](screenshots/UI_ASSESSMENT_PRE.png) | ![搜索证据](screenshots/UI_SEARCH_EVIDENCE.png) |
-
-> 截图来自真实运行的本地系统（真实登录、真实会话、真实学习状态），非静态稿。
-
-## 🛠️ 技术栈
-
-**前端** `frontend/`
-- React 18 + TypeScript + Vite 6
-- Ant Design 5 + Zustand + React Router
-- ECharts / KaTeX / Markdown 渲染 / mermaid 可视化
-
-**后端** `backend/`
-- FastAPI (Python 3.11) + SQLAlchemy (aiosqlite)
-- LLM 接入：DeepSeek（主）/ OpenAI 兼容平台（可选），运行时可切换
-- 本地 ASR：faster-whisper（无需云密钥）；云端视频生成
-- 认证：JWT；RBAC 管理端权限
-
-## 🏗️ 架构
-
-```
-frontend/  React SPA (Vite dev :5174 / 生产由后端托管)
-backend/   FastAPI (uvicorn :8001)
-   ├── routers/       API 路由（chat / learning / admin / darya…）
-   ├── services/      AI 编排、学习路线、游戏状态机、内容生成
-   ├── agents/        AI 智能体（对话、评估、教学）
-   ├── integrations/  LLM / 视频 / 检索 接入层
-   └── database/      模型与连接（SQLite，启动自动建表 + 种子管理员）
-```
-
-开发模式：`start.ps1`（Vite :5174 + 后端 :8001）
-生产模式：`start-prod.ps1`（单端口，后端直接托管前端构建产物，仅需 Python 3.11）
-
-## 🚀 快速启动
+### 一键启动（Windows）
 
 ```powershell
-# 环境：Windows 10/11，Python 3.11，Node.js 20+
-.\bootstrap.ps1        # 首次：创建虚拟环境 + 安装前后端依赖
-Copy-Item .env.example .env   # 填写 LLM key 与 SECRET_KEY
-.\start.ps1            # 启动开发模式，自动打开 http://127.0.0.1:5174/
+.\start.ps1      # 首次会自动建虚拟环境、装依赖，完成后打开 http://127.0.0.1:5174/
+.\stop.ps1       # 关闭服务
 ```
 
-> 本项目不携带任何密钥/凭据。首次启动会自动创建 SQLite 数据库与种子管理员（`INITIAL_ADMIN_*` 配置于 `.env`）。
+### 手动启动
 
-## 📁 目录结构
+```bash
+# 后端
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python app.py
+
+# 前端
+cd frontend
+npm install
+npm run dev
+```
+
+### 配置
+
+复制 `.env.example` 为 `.env`，填入：
+
+| 变量 | 说明 |
+|---|---|
+| `SECRET_KEY` | 强随机字符串，至少 32 位 |
+| `DEEPSEEK_API_KEY` | 到 [platform.deepseek.com](https://platform.deepseek.com) 获取 |
+| `MODE` | 开发用 `development`，正式用 `production` |
+
+> ⚠️ 密钥只放 `.env`，不要写进源码或提交到版本库。
+
+## 架构
 
 ```
 kaki-learning-ai/
-├── backend/          FastAPI 后端（routers / services / agents / integrations / database）
-├── frontend/         React 前端（src / public，public 内含 AI 工作区美术资源）
-├── scripts/          辅助脚本
-└── screenshots/      真实界面截图
+├── backend/                    # FastAPI
+│   ├── app.py                  # 入口
+│   ├── agents/                 # 智能体层
+│   ├── routers/                # API 路由
+│   ├── services/               # 业务服务
+│   │   ├── blackboard/         # 黑板协作（多智能体共享工作区）
+│   │   └── ...
+│   ├── game_agent/             # 冒险学习的游戏智能体
+│   ├── graph/                  # 学习状态图
+│   ├── schemas/                # Pydantic 模型
+│   ├── database/               # 数据访问
+│   └── skills/                 # 能力扩展
+├── frontend/
+│   ├── src/
+│   │   ├── features/           # 功能模块
+│   │   │   ├── tide/           # 对话主界面
+│   │   │   └── blackboard/     # 黑板教学板
+│   │   ├── admin/              # 管理后台页面
+│   │   ├── components/         # 通用组件
+│   │   ├── layouts/            # 布局
+│   │   ├── stores/             # 状态管理
+│   │   └── api/                # 接口封装
+│   └── public/
+│       └── ai-workspace/       # 学习工作区（冒险场景、角色立绘、脚本）
+└── *.ps1                       # 启动/诊断/健康检查脚本
 ```
 
-## ⚠️ 说明
+## 设计要点
 
-- 本仓库为**展示用途**：仅包含可构建的核心源码与演示截图，不含用户数据、密钥、测试夹具与交付证据。
-- AI 功能需自行配置模型 API Key（见 `.env.example`）；未配置时系统可进入演示模式。
+**多智能体黑板协作**
+`services/blackboard/` 是一块共享工作区：多个智能体在上面写各自的中间结论，彼此可读。
+一个好答案往往需要「出题者」「解题者」「讲解者」三种角色分头干活再合流，黑板是它们握手的地方。
 
-## 📄 License
+**学习路线的可解释性**
+路线不是一次性生成的静态清单。学生每答一次，状态图（`graph/`）就更新一次，
+路线跟着调整。关键是每一步调整都能说清楚依据——不然学生只会觉得「AI 又在胡说」。
+
+**沉浸式冒险不是贴皮**
+`game_agent/` 独立于对话系统：地点解锁、选路分支、答错后的补救剧情、Boss 战的难度曲线，
+都是用它自己的状态机跑的。学习内容通过接口注入，不是把题目硬编码在关卡里。
+
+## 开发者文档
+
+见 `AGENTS.md`（工程约定与模块边界）。
+
+## 许可
 
 MIT

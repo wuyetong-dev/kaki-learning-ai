@@ -183,6 +183,30 @@ function ChalkText({ el, fresh, delay }: { el: BlackboardElement; fresh: boolean
   );
 }
 
+/**
+ * 围着方块走一圈的手绘框（四个角只切一点点）。
+ *
+ * 切角不超过 10px，而外框本身已经比文字大 12px：所以这条线**永远走在外框内侧
+ * 12px 那个安全带里**，不会碰到字。这就是它相对内切椭圆的全部好处。
+ */
+function loopPoints(cx: number, cy: number, rx: number, ry: number): Pt[] {
+  const cut = Math.max(2, Math.min(10, rx * 0.4, ry * 0.4));
+  const left = cx - rx;
+  const right = cx + rx;
+  const top = cy - ry;
+  const bottom = cy + ry;
+  return [
+    [left + cut, top],
+    [right - cut, top],
+    [right, top + cut],
+    [right, bottom - cut],
+    [right - cut, bottom],
+    [left + cut, bottom],
+    [left, bottom - cut],
+    [left, top + cut],
+  ];
+}
+
 function ElementView({ el, fresh, delay }: { el: BlackboardElement; fresh: boolean; delay: number }) {
   const r = el.render;
   const color = el.color ?? '#f3f5f0';
@@ -192,9 +216,17 @@ function ElementView({ el, fresh, delay }: { el: BlackboardElement; fresh: boole
 
   if (el.type === 'annotate') {
     if (r.rx != null && r.cy != null) {
+      const cx = r.cx ?? 0;
+      const cy = r.cy ?? 0;
+      const rx = r.rx ?? 0;
+      const ry = r.ry ?? rx;
+      // 圈住一块文字时**一律**画手绘方框，不用椭圆：内切椭圆的弧在离中心 45°
+      // 的方向上向内收，任何矩形文字块的四角都会被它切到——这跟块有多扁没有关系。
+      // 2026-10-30 实测两次：先是「你的做法：2/5」被切成首尾缺字，改了阈值之后
+      // 「你的做法：3/12 + 4/12」那张 1.66:1 的卡又被切。阈值不是解法，方框才是。
       return (
         <ChalkStroke
-          make={(off) => wobbleEllipse(r.cx ?? 0, r.cy ?? 0, r.rx ?? 0, r.ry ?? r.rx ?? 0, el.seed + off)}
+          make={(off) => wobblePath(loopPoints(cx, cy, rx, ry), el.seed + off, { closed: true })}
           color={color}
           width={el.width || 3.8}
           fresh={fresh}

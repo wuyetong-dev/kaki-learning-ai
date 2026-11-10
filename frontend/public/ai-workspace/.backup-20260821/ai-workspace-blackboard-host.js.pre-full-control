@@ -1,0 +1,274 @@
+(function(root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.KakiBlackboardHost = api;
+}(typeof window !== 'undefined' ? window : globalThis, function() {
+  'use strict';
+  // ==========================================================================
+  // KAKI_BLACKBOARD_HOST — 通话黑板手写层
+  // 只在通话中、老师邀请学生上黑板书写时激活（非常态常驻）：
+  // 1) 老师输出邀请语 / [blackboard] 指令 → 通话黑板放大并进入可书写状态
+  // 2) 学生 canvas 手写 → 提交 → 后端 OCR 识别 → 结果回传通话对话
+  // 3) 板书/图形内容（KakiTeachingBoard 渲染）与手写层分离呈现
+  // ==========================================================================
+
+  var BOARD_OPEN_RE = /\[blackboard\]([\s\S]*?)\[\/blackboard\]/g;
+  var BOARD_OPEN_RE_SINGLE = /\[blackboard\]([\s\S]*?)\[\/blackboard\]/;
+
+  var writeLayer = null;   // 手写层容器（挂入通话面板）
+  var canvasEl = null;
+  var ctx = null;
+  var expanded = false;
+  var writing = false;
+  var drawing = false;
+  var lastPoint = null;
+  var penColor = '#f0e8d4';
+  var penWidth = 3;
+  var callbacks = {};
+
+  function text(v) { return String(v == null ? '' : v); }
+
+  // ---- 指令/邀请语解析 ------------------------------------------------------
+  function extractBoardDirective(content) {
+    var src = text(content);
+    var match = src.match(BOARD_OPEN_RE_SINGLE);
+    if (!match) return null;
+    return { directive: match[1], rest: src.replace(BOARD_OPEN_RE, '').trim() };
+  }
+  function containsBoardTalk(content) {
+    return /板书|画到黑板|黑板上写|写到黑板|在黑板/.test(text(content));
+  }
+  function stripBoardTalk(content) {
+    return text(content)
+      .replace(/（?我把[^）\n]{0,20}板书[^）\n]{0,10}（?）?/g, '')
+      .replace(/（?已经[^）\n]{0,12}黑板[^）\n]{0,10}（?）?/g, '')
+      .replace(/(?:这是|这是你的)?(?:教学)?板书[，。:：]?/g, '')
+      .replace(/画(?:在|到)?黑板上[，。:：]?/g, '')
+      .replace(/板书[：:]/g, '')
+      .trim();
+  }
+  // 老师邀请学生上黑板书写的口语邀请语
+  function detectInvitation(content) {
+    var src = text(content);
+    return /(?:在黑板上|到黑板上|上黑板|黑板上)[^。！？\n]{0,14}(?:画|写|试试|做|演算|作答|计算)/.test(src)
+      || /(?:画|写|做)[^。！？\n]{0,10}(?:在|到)黑板/.test(src)
+      || /(?:来|来吧|请)[，,]?(?:你在黑板上|在黑板上|上黑板)[^。！？\n]{0,14}(?:画|写|试试)/.test(src)
+      || /(?:手写|写一下|写一遍)[^。！？\n]{0,8}(?:试试|给我看|看看)/.test(src);
+  }
+  function detectAsciiDrawing(content) {
+    var src = text(content);
+    if (/[■▓█]/.test(src)) return 'bar';
+    if (/\/\s*[|│]\s*\\|\\\s*[|│]\s*\/|底边|-----D-----C|----[—\-]/.test(src) && /三角|底|高/.test(src)) return 'triangle';
+    if (/\|\\|\\\||底边/.test(src) && /三角/.test(src)) return 'triangle';
+    return null;
+  }
+
+  // ---- 挂载到通话面板 -------------------------------------------------------
+  // mount(callShellEl, boardEl): 在通话黑板内容区下方追加手写层
+  function mount(callShell, boardEl) {
+    if (writeLayer) return writeLayer;
+    if (!callShell || !boardEl) return null;
+    var doc = callShell.ownerDocument;
+    writeLayer = doc.createElement('div');
+    writeLayer.className = 'kaki-blackboard-write';
+    writeLayer.hidden = true;
+    canvasEl = doc.createElement('canvas');
+    canvasEl.className = 'kaki-blackboard-canvas';
+    writeLayer.appendChild(canvasEl);
+    // 手写工具条
+    var toolBar = doc.createElement('div');
+    toolBar.className = 'kaki-blackboard-tools';
+    var swatchBar = doc.createElement('div');
+    swatchBar.className = 'kaki-blackboard-swatches';
+    ['#f0e8d4', '#f6e9ae', '#a8d8a0', '#f0c98e', '#e08a5a'].forEach(function (c) {
+      var sw = doc.createElement('button');
+      sw.type = 'button';
+      sw.className = 'kaki-blackboard-swatch' + (c === penColor ? ' is-active' : '');
+      sw.style.background = c;
+      sw.title = '画笔颜色';
+      sw.onclick = function () {
+        penColor = c;
+        Array.prototype.forEach.call(swatchBar.children, function (s) { s.classList.remove('is-active'); });
+        sw.classList.add('is-active');
+      };
+      swatchBar.appendChild(sw);
+    });
+    var clearBtn = doc.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.textContent = '清空';
+    clearBtn.className = 'kaki-blackboard-clear';
+    clearBtn.onclick = function () { clearCanvas(); };
+    var submitBtn = doc.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.textContent = '提交';
+    submitBtn.className = 'kaki-blackboard-submit is-primary';
+    submitBtn.onclick = function () { submitWriting(); };
+    var doneBtn = doc.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.textContent = '收起';
+    doneBtn.className = 'kaki-blackboard-collapse';
+    doneBtn.onclick = function () { collapse(); };
+    toolBar.append(swatchBar, clearBtn, submitBtn, doneBtn);
+    writeLayer.appendChild(toolBar);
+    // 状态条
+    var statusEl = doc.createElement('div');
+    statusEl.className = 'kaki-blackboard-status';
+    statusEl.hidden = true;
+    writeLayer.appendChild(statusEl);
+    // 手写层挂入黑板内容区内部（不破坏 voice-call-body 的两列 grid 布局，
+    // 避免老师站位被挤出）
+    boardEl.appendChild(writeLayer);
+    bindCanvasEvents();
+    return writeLayer;
+  }
+  function resizeCanvas() {
+    if (!canvasEl || !writeLayer) return;
+    var layerRect = writeLayer.getBoundingClientRect();
+    var w = Math.max(280, layerRect.width || 480);
+    var h = Math.max(180, layerRect.height || 260);
+    var dpr = Math.min(2, root.devicePixelRatio || 1);
+    canvasEl.width = Math.round(w * dpr);
+    canvasEl.height = Math.round(h * dpr);
+    canvasEl.style.width = w + 'px';
+    canvasEl.style.height = h + 'px';
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = penWidth;
+      ctx.strokeStyle = penColor;
+    }
+  }
+  function canvasPos(event) {
+    var rect = canvasEl.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+  function bindCanvasEvents() {
+    if (!canvasEl) return;
+    canvasEl.addEventListener('pointerdown', function (event) {
+      if (!writing) return;
+      event.preventDefault();
+      drawing = true;
+      lastPoint = canvasPos(event);
+      canvasEl.setPointerCapture && canvasEl.setPointerCapture(event.pointerId);
+    });
+    canvasEl.addEventListener('pointermove', function (event) {
+      if (!drawing) return;
+      event.preventDefault();
+      var p = canvasPos(event);
+      ctx.strokeStyle = penColor;
+      ctx.lineWidth = penWidth;
+      ctx.beginPath();
+      ctx.moveTo(lastPoint.x, lastPoint.y);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      lastPoint = p;
+    });
+    var end = function () { drawing = false; lastPoint = null; };
+    canvasEl.addEventListener('pointerup', end);
+    canvasEl.addEventListener('pointercancel', end);
+    canvasEl.addEventListener('pointerleave', end);
+  }
+  function clearCanvas() {
+    if (!canvasEl || !ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.restore();
+    resizeCanvas();
+  }
+  function setStatus(msg, busy) {
+    var statusEl = writeLayer && writeLayer.querySelector('.kaki-blackboard-status');
+    if (!statusEl) return;
+    if (msg) {
+      statusEl.textContent = msg;
+      statusEl.hidden = false;
+      statusEl.classList.toggle('is-busy', Boolean(busy));
+    } else {
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+    }
+  }
+
+  // ---- 展开 / 收起（老师邀请时展开，学生完成或退出时收起） -----------------
+  function expand() {
+    if (!writeLayer) return;
+    expanded = true;
+    writeLayer.hidden = false;
+    enterWriting();
+    if (callbacks.onExpand) callbacks.onExpand();
+    root.setTimeout(function () { resizeCanvas(); }, 80);
+  }
+  function collapse() {
+    if (!writeLayer) return;
+    expanded = false;
+    writing = false;
+    drawing = false;
+    writeLayer.hidden = true;
+    setStatus('');
+    if (callbacks.onCollapse) callbacks.onCollapse();
+  }
+  function enterWriting() {
+    writing = true;
+    root.setTimeout(function () { resizeCanvas(); }, 60);
+  }
+  function exitWriting() {
+    writing = false;
+    drawing = false;
+  }
+
+  // ---- 手写提交 -> OCR 识别 --------------------------------------------------
+  function submitWriting() {
+    if (!canvasEl) return;
+    setStatus('正在识别手写内容…', true);
+    var apiClient = root.apiClient || root.AIWorkspaceApiClient;
+    canvasEl.toBlob(function (blob) {
+      if (!blob) { setStatus('没有可识别的内容'); return; }
+      var recognize = apiClient && apiClient.recognizeBlackboardHandwriting
+        ? apiClient.recognizeBlackboardHandwriting(blob, 'blackboard-writing.png')
+        : Promise.reject(new Error('识别服务不可用'));
+      recognize.then(function (response) {
+        var data = (response && response.data) || {};
+        var recognized = text(data.text || '').trim();
+        setStatus(recognized ? '已识别：' + recognized : '未识别到内容，可以再写一次。');
+        if (recognized && callbacks.onSubmit) callbacks.onSubmit(recognized, data);
+        else if (!recognized && callbacks.onEmpty) callbacks.onEmpty();
+      }).catch(function (error) {
+        setStatus('识别失败：' + (error && error.message || '未知错误'));
+        if (callbacks.onError) callbacks.onError(error);
+      });
+    }, 'image/png');
+  }
+
+  // ---- 对外 API --------------------------------------------------------------
+  function destroy() {
+    if (writeLayer && writeLayer.parentNode) writeLayer.parentNode.removeChild(writeLayer);
+    writeLayer = null; canvasEl = null; ctx = null;
+  }
+  function isExpanded() { return expanded; }
+  function isWriting() { return writing; }
+  function setCallback(name, fn) { callbacks[name] = fn; }
+  function getState() {
+    return { expanded: expanded, writing: writing };
+  }
+
+  return {
+    mount: mount,
+    destroy: destroy,
+    expand: expand,
+    collapse: collapse,
+    enterWriting: enterWriting,
+    exitWriting: exitWriting,
+    extractBoardDirective: extractBoardDirective,
+    containsBoardTalk: containsBoardTalk,
+    stripBoardTalk: stripBoardTalk,
+    detectInvitation: detectInvitation,
+    detectAsciiDrawing: detectAsciiDrawing,
+    isExpanded: isExpanded,
+    isWriting: isWriting,
+    setCallback: setCallback,
+    getState: getState,
+    clearCanvas: clearCanvas,
+    clearCanvasPublic: clearCanvas,
+  };
+}));

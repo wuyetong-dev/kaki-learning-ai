@@ -23,8 +23,9 @@ from typing import Any, Mapping, Sequence
 from services.blackboard import geometry as G
 from services.blackboard.character import CHARACTER_KINDS, CHARACTER_POSES, draw_character
 from services.blackboard.model import CHALK, Board, resolve_color
+from services.blackboard.function_plot import draw_function_plot, plot_spec
 
-FIGURE_KINDS = {"right_triangle", "triangle", "isosceles", "square", "circle"} | set(CHARACTER_KINDS)
+FIGURE_KINDS = {"right_triangle", "triangle", "isosceles", "square", "circle", "function_plot"} | set(CHARACTER_KINDS)
 
 
 class FigureError(ValueError):
@@ -46,6 +47,12 @@ def validate_figure(spec: Any) -> tuple[str, ...]:
     kind = str(spec.get("kind") or "")
     if kind not in FIGURE_KINDS:
         return ("figure.kind must be one of: " + ", ".join(sorted(FIGURE_KINDS)),)
+    if kind == "function_plot":
+        try:
+            plot_spec(spec)
+        except (ValueError, TypeError, SyntaxError, OverflowError) as exc:
+            return (str(exc),)
+        return ()
     if kind in CHARACTER_KINDS:
         # 人物没有「数值真值」要核：单位空间里的比例是写死的，姿态由 kind 决定。
         return ()
@@ -151,6 +158,8 @@ def draw_figure(
     errors = validate_figure(spec)
     if errors:
         raise FigureError(errors[0])
+    if str(spec["kind"]) == "function_plot":
+        return draw_function_plot(board, spec, origin=origin, size=size, color=color, label=label, id_prefix=id_prefix)
     if str(spec["kind"]) in CHARACTER_KINDS:
         return draw_character(
             board,

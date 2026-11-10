@@ -36,34 +36,6 @@ class TeachingScript(BaseModel):
         return [str(item or "").strip()[:160] for item in value if str(item or "").strip()][:6]
 
 
-def build_local_teaching_script(request: VideoGenerationRequest) -> TeachingScript:
-    """Topic-derived short talk used only when cloud avatar credentials are blocked."""
-    topic = str(request.topic or "").strip()[:80] or "今天的知识点"
-    seconds = max(15, min(int(request.duration_sec or 45), 600))
-    evidence = request.evidence_context
-    points: list[str] = []
-    for candidate in (
-        evidence.learning_goal, evidence.graph_node, evidence.next_action, request.instruction,
-        f"先抓住「{topic}」要解决什么问题", "用一个生活例子把关系讲清楚",
-    ):
-        cleaned = str(candidate or "").strip()[:80]
-        if cleaned and cleaned not in points:
-            points.append(cleaned)
-        if len(points) >= 4:
-            break
-    if len(points) < 2:
-        points = [f"抓住「{topic}」的核心概念", "把关键步骤在脑子里过一遍"]
-    script = (
-        f"同学你好，我是 DARYA。接下来用大约{seconds}秒，带你认识「{topic}」。"
-        f"第一，先把问题看清楚。第二，{points[0]}。第三，{points[1]}。"
-        "跟我一起把关键步骤过一遍，下课后再做一道同类型的题巩固。"
-        "我是 DARYA，我们下次接着练。"
-    )
-    return TeachingScript(
-        title=f"{topic}短讲", script=script, key_points=points[:4], model="local-script",
-    )
-
-
 def spoken_char_budget(duration_sec: int) -> int:
     """Chinese characters a neural voice reads inside ``duration_sec``.
 
@@ -101,6 +73,7 @@ def build_script_prompt(request: VideoGenerationRequest) -> str:
         "可信教学证据（只引用这里明确给出的事实）：",
         *evidence_lines,
         f"补充要求：{request.instruction}" if request.instruction else "",
+        "补充要求中的工作依据、用户原话、目标假设、成功信号是内部生成上下文，不能逐字朗读或写进标题与要点。直接讲授用户所问的知识，并包含具体计算或例子；不得把视频规格当作教学主题。",
         f"可信参考资料：\n{source}" if source else "",
         "输出 title、script、key_points；key_points 为 2-6 条简短要点。不得编造学生能力结论。",
     ]))

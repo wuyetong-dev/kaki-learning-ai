@@ -1,4 +1,4 @@
-import { http } from './client';
+import { http, httpErrorMessage } from './client';
 
 export interface StudySkillInfo {
   name: string;
@@ -16,6 +16,9 @@ export interface StudyArtifactRef {
   kind?: string;
   audio_url?: string | null;
   duration_sec?: number | null;
+  unillustrated_pages?: number;
+  status?: string;
+  book?: Record<string, unknown>;
   generation_provenance?: Record<string, unknown>;
 }
 
@@ -53,6 +56,15 @@ export async function listStudySkills(): Promise<StudySkillInfo[]> {
 }
 
 export async function savePictureBook(payload: { book: Record<string, unknown>; thread_id?: string }): Promise<StudyArtifactRef> {
-  const response = await http.post('/api/study/picture-books', payload, { timeout: 60000 });
+  const response = await http.post('/api/study/picture-books', payload, { timeout: 180000 });
   return (response.data?.data ?? response.data) as StudyArtifactRef;
+}
+
+export async function reviewPictureBook(story: Record<string, unknown>, request: { topic: string; difficulty?: string }): Promise<{ story: Record<string, unknown>; content_quality: Record<string, unknown> }> {
+  try {
+    const response = await http.post('/api/study/picture-books/review', { story, ...request }, { timeout: 180000 });
+    return response.data?.data ?? response.data;
+  } catch (error) {
+    throw new Error(httpErrorMessage(error, '教学内容检查暂未完成，请重试。'));
+  }
 }

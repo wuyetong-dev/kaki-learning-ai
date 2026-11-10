@@ -141,7 +141,7 @@ def build_action_execution_directive(execution: ActionExecution) -> str:
     )
 
 
-def enforce_action_execution_response(raw: str, execution: ActionExecution) -> tuple[str, dict[str, Any]]:
+def enforce_action_execution_response(raw: str, execution: ActionExecution, *, fulfilled_capability: bool = False) -> tuple[str, dict[str, Any]]:
     result = str(raw or "")
     useful = bool(result.strip())
     if execution.executed_action == "PREPARE":
@@ -149,7 +149,7 @@ def enforce_action_execution_response(raw: str, execution: ActionExecution) -> t
         # or visibly degraded output so PREPARE never collapses to an interview.
         v0 = execution.prepared_result or "我先给你一个可修改的初稿：先收窄到一个主判断，再验证最小改动。"
         visible = re.sub(r"\[/?tide_(?:center|sidecar)[^\]]*\]", "", result, flags=re.I).strip()
-        provider_useful = (
+        provider_useful = (fulfilled_capability and bool(visible)) or (
             len(visible) >= 48
             and not re.fullmatch(r"[^?？]{0,260}[?？]", visible, re.S)
             and not re.search(r"(?:我做不到|无法生成|能力有限|只能给你|暂时不能)", visible)

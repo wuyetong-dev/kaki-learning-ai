@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronsLeft, ChevronsRight, History, Plus, Sparkles } from 'lucide-react';
 import { useTideStore } from '../state/tideStore';
-import { projectTideMoment } from '../content/tideContentProjection';
+import { projectTideMoment, stripInternalDirective } from '../content/tideContentProjection';
 import styles from './TideThreadSidebar.module.css';
 
 /** 一行摘要的长度。再多就谈不上"一眼扫完"。 */
@@ -30,7 +30,7 @@ function bubbleText(raw: string): string {
 }
 
 function plainText(raw: string): string {
-  return raw
+  return stripInternalDirective(raw || '')
     .replace(/\[blackboard\][\s\S]*?\[\/blackboard\]/gi, '\n（要点写在黑板上）\n')
     .replace(/```[^\n]*\n?/g, '')
     // 模型偶尔会自己带契约标签（[tide_center] 这类）。只认"字母/下划线开头、后面跟着换行"的，

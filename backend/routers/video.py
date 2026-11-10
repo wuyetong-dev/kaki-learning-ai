@@ -728,7 +728,11 @@ async def generate_speech(
     if _libs_dir not in sys.path:
         sys.path.insert(0, _libs_dir)
 
-    import edge_tts
+    try:
+        import edge_tts
+    except ImportError as exc:
+        logger.error("Speech synthesis dependency is unavailable")
+        raise HTTPException(503, "语音服务依赖缺失，请重新启动服务以修复") from exc
     import asyncio
 
     # 主音色 + 备用音色：主音色连接失败时换备用音色，仍是真实神经语音。

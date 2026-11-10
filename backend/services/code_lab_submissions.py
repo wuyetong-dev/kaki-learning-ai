@@ -91,13 +91,16 @@ async def _owned_code_lab(
     if require_current and int(item.current_version_id or 0) != int(version.id):
         raise CodeLabConflict("Code Lab 版本已变化，请刷新后再提交")
     judge = dict(private.get("judge_contract_private") or {})
-    if judge.get("contract") != "darya.code-lab-judge.v1" or not judge.get("judge_source"):
+    if judge.get("contract") not in {"darya.code-lab-judge.v1", "darya.function-judge.v1"} or not judge.get("judge_source"):
         raise CodeLabInvalid("当前 Code Lab 缺少可信判定契约")
     return item, version, data, judge
 
 
 def _judge(source: str, judge: Mapping[str, Any]) -> dict[str, Any]:
-    result = run_private_closure_counter_judge(source)
+    result = run_private_closure_counter_judge(source, **(
+        {"function_name": judge["function_name"], "cases": judge["cases"]}
+        if judge.get("contract") == "darya.function-judge.v1" else {}
+    ))
     total = int(judge.get("tests_total") or 0)
     passed = int(result.tests_passed)
     correct = result.exit_code == 0 and not result.timed_out and result.tests_total == total and passed == total
@@ -219,6 +222,16 @@ async def _owned_graph_node(db: AsyncSession, *, user_id: int, graph_ref: str, n
 
 
 def _result(correct: bool, plan: GraphResourcePlan, revision: int) -> dict[str, Any]:
+    if (plan.generation_spec or {}).get("goal_function_lab"):
+        return {
+            "outcome":"ADVANCE" if correct else "REMEDIATION",
+            "title":"本题测试通过" if correct else "本题仍需修改",
+            "demonstrated":"本次提交通过这道题的服务端测试。" if correct else "本次提交没有通过全部测试。",
+            "remaining":"可以继续用新的输入检查边界。" if correct else "请检查题目约定、循环边界与返回值。",
+            "recommendation":"继续挑战同一目标的另一道题。" if correct else "修改代码后再次运行并提交。",
+            "why_changed":"依据本次明确提交的测试结果更新学习记录。",
+            "resource_type":"CODE", "evaluation_revision":revision,
+        }
     if correct:
         return {
             "outcome": "ADVANCE", "title": "提交通过，继续提升",
@@ -241,7 +254,7 @@ def _result(correct: bool, plan: GraphResourcePlan, revision: int) -> dict[str, 
 async def replan_after_code_submission(
     db: AsyncSession, *, user_id: int, artifact_id: int, artifact_version_id: int, attempt_id: int,
 ) -> dict[str, Any]:
-    item, version, data, _ = await _owned_code_lab(
+    item, version, data, judge = await _owned_code_lab(
         db, user_id=user_id, artifact_id=artifact_id, artifact_version_id=artifact_version_id,
     )
     attempt = await db.scalar(select(InteractiveQuestionAttempt).where(
@@ -310,6 +323,15 @@ async def replan_after_code_submission(
             thread_id=thread_id,
         )
         db.add(plan)
+        if judge.get("contract") == "darya.function-judge.v1":
+            plan.purpose = ("继续练习：" if correct else "修改后重试：") + str(node.learning_goal or node.title)[:120]
+            plan.generation_spec = {
+                "decision":"ADVANCE_FUNCTION_TASK" if correct else "REMEDIATE_FUNCTION_TASK",
+                "goal_function_lab":True,
+                "topic":str(node.learning_goal or node.title),
+                "source_evidence_event":f"workspace-event-{event_id}",
+                "auto_generate":False,
+            }
         await db.flush()
         ids = list(node.resource_plan_ids or [])
         if external_id not in ids:

@@ -215,8 +215,12 @@ async def generate_workspace_presentation(
     )
     gated_deck = gate["candidate"]
     if slide_count and len(gated_deck.get("slides") or []) != int(slide_count):
-        # 改写不能把页数要求改掉；宁可留着带问题的原稿，也不能悄悄少给几页。
-        gated_deck = deck
+        # A passing review belongs to its candidate, never to an older draft.
+        reason = f"要求 {slide_count} 页，内容修订后为 {len(gated_deck.get('slides') or [])} 页。"
+        raise GenerationDraftBlocked(
+            "PRESENTATION_SLIDE_COUNT_MISMATCH", reason=reason,
+            body=presentation_draft(gated_deck, reason=reason),
+        )
     deck = gated_deck
 
     deck["provider"] = str(getattr(settings, "LLM_PROVIDER", "unknown") or "unknown").lower()

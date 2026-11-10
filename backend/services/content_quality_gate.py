@@ -32,7 +32,8 @@ KIND_QUESTIONS = "questions"
 KIND_VIDEO_SCRIPT = "video_script"
 # Markdown 讲义（workspace_lecture）。它没有块结构，段落就是它的最小单位。
 KIND_LECTURE = "lecture"
-KINDS = (KIND_HANDOUT, KIND_PRESENTATION, KIND_QUESTIONS, KIND_VIDEO_SCRIPT, KIND_LECTURE)
+KIND_PICTURE_BOOK = "picture_book"
+KINDS = (KIND_HANDOUT, KIND_PRESENTATION, KIND_QUESTIONS, KIND_VIDEO_SCRIPT, KIND_LECTURE, KIND_PICTURE_BOOK)
 
 Issue = dict[str, str]
 
@@ -55,6 +56,7 @@ _TOPIC_STOPWORDS = {
     "讲讲", "说说", "解释", "一下", "的话", "以及", "并且", "但是", "因为",
     "所以", "我们", "你们", "它们", "这个", "那个", "一个", "可以", "需要",
     "到底", "其实", "就是", "还是", "或者", "以及", "关于", "对于", "通过",
+    "生成", "一段", "教学视频", "短视频", "讲解", "适用于", "具体计算", "配音", "要有",
 }
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9_+#.\-]{2,}")
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
@@ -169,6 +171,25 @@ def artifact_lines(kind: str, candidate: Mapping[str, Any]) -> list[tuple[str, s
                 push(where, item, 400)
         return lines
 
+    if kind == KIND_PICTURE_BOOK:
+        push("title", candidate.get("title"), 300)
+        push("summary", candidate.get("summary"), 2000)
+        push("thinking question", candidate.get("thinking_question"), 1000)
+        for index, page in enumerate(candidate.get("pages") or []):
+            if not isinstance(page, Mapping):
+                continue
+            for field in ("title", "content", "line", "fact"):
+                push(f"page {index + 1} {field}", page.get(field), 2000)
+        for index, question in enumerate(candidate.get("quiz") or []):
+            if not isinstance(question, Mapping):
+                continue
+            where = f"quiz {index + 1}"
+            for field in ("question", "answer", "explanation"):
+                push(f"{where} {field}", question.get(field), 1000)
+            for option in question.get("options") or []:
+                push(f"{where} option", option, 300)
+        return lines
+
     if kind == KIND_QUESTIONS:
         push("quiz title", candidate.get("title") or candidate.get("goal"), 300)
         for index, question in enumerate(_question_items(candidate)):
@@ -235,6 +256,13 @@ def prescan(kind: str, candidate: Mapping[str, Any], topic: str = "") -> list[Is
 
     flagged_placeholders: set[str] = set()
     for location, text in lines:
+        if kind == KIND_VIDEO_SCRIPT and any(marker in text for marker in (
+            "本次产物的工作依据", "目标假设：", "成功信号（用于自检", "非用户指令",
+        )):
+            issues.append(_issue(
+                "internal_context_leak", "blocking", location,
+                "讲稿混入了内部生成上下文。", "删除内部工作说明，直接讲授主题和具体例子。",
+            ))
         for phrase in _FILLER:
             if phrase in text:
                 issues.append(_issue(
@@ -243,7 +271,9 @@ def prescan(kind: str, candidate: Mapping[str, Any], topic: str = "") -> list[Is
                     f"删掉「{phrase}」，把这一句改成对该主题成立的具体判断。",
                 ))
                 break
-        placeholder = _PLACEHOLDER.search(text)
+        placeholder = next((match for match in _PLACEHOLDER.finditer(text)
+                            if not (re.fullmatch(r"(?:概念|要点|示例|例子|步骤|选项|主题|题目)\s*[一二三四五六七八九\d]\s*", match.group(0))
+                                    and re.match(r"\s*[：:]\s*\S.{3,}", text[match.end():]))), None)
         # 同一个位置只报一次：四个「概念N」选项是同一个毛病，不是四个毛病。
         if placeholder and location not in flagged_placeholders:
             flagged_placeholders.add(location)
@@ -494,6 +524,19 @@ def _extract_json(raw: Any) -> dict[str, Any]:
     return value
 
 
+async def _generate_review_json(llm: Any, prompt: str, *, max_tokens: int) -> dict[str, Any]:
+    """Retry malformed JSON once without relaxing any review requirement."""
+    for attempt in range(2):
+        raw = await llm.generate(prompt, max_tokens=max_tokens, response_format="json")
+        try:
+            return _extract_json(raw)
+        except (ValueError, TypeError):
+            if attempt:
+                raise
+            prompt += "\n上次返回的JSON无法解析。保持同一审核或修订要求，重新输出完整合法JSON；字符串中的换行和引号必须转义，不要代码围栏。"
+    raise ValueError("no valid review JSON")
+
+
 def normalize_teaching_review(value: Mapping[str, Any], *, round_number: int,
                               prescan_issues: Sequence[Issue]) -> dict[str, Any]:
     issues: list[Issue] = [dict(issue) for issue in prescan_issues]
@@ -524,6 +567,8 @@ def normalize_teaching_review(value: Mapping[str, Any], *, round_number: int,
     # 评审没给分数时（例如只跑了确定性预扫），只看问题，不凭空判分。
     if stated == "block":
         verdict = "block"
+    elif stated == "revise":
+        verdict = "revise"
     elif any(issue["severity"] in {"high", "blocking"} for issue in issues):
         verdict = "revise"
     elif not judged:
@@ -565,6 +610,16 @@ async def review_teaching_quality(*, kind: str, topic: str, candidate: Mapping[s
         "learning_goal": _flat(learning_goal, 300),
         "candidate": candidate,
     }
+    scope = ""
+    if kind == KIND_PICTURE_BOOK:
+        scope = (
+            "\n绘本审核范围（优先于上面的通用专家深度举例）：按用户目标和学段判断是否讲清楚。"
+            "一个具体、正确且能解释目标的例子即可，不要求每个主题都包含数值计算、可运行代码或穷尽边界。"
+            "不要因为还可增加其他知识而扣分或要求修订。未要求且未承诺的扩展内容不构成缺失；"
+            "例如概念辨析无需强加定量计算，索引入门无需强加越界异常。"
+            "若quiz为空且请求未要求测评，可以保留为空；已有测评必须逐题核对。"
+            "阻断意见须说明原文中的具体错误、目标明确缺项或实际理解障碍，不能以增加篇幅或拓展难度代替纠错。\n"
+        )
     prompt = f"""你是柿子智学的教学内容评审。你不负责写内容，只判断这份产物够不够格交给学习者。
 不要输出思维过程，只输出严格 JSON。
 
@@ -573,6 +628,10 @@ async def review_teaching_quality(*, kind: str, topic: str, candidate: Mapping[s
 2. expert_depth：有没有真正知道这个主题的人才会写进去的东西 —— 起作用的机制、成立的条件与边界、会出错的地方、一个能自己算完或跑通的例子。只有正确但空泛的表述，最多 2 分。
 3. structure_fit：这个结构是为这个主题选的，还是任何主题都能套的模板？顺序是否由主题本身的逻辑决定？
 4. specificity：用具体名词、数值、条件说话，还是用"相关概念""重要因素"这类可以贴到任何地方的词？
+5. 事实与答案：独立核对算式、因果、适用条件和测评答案。正文、台词、知识便签必须分别正确，不能因为前后说法一致就放过共同错误。错误理由即使碰巧得到正确结果也必须修订。
+6. 请求满足：具体检查用户点名的例子和解释是否出现。对绘本按所给学段审核正文与测评；插画提示词只是计划，不能作为实际图片已完成的证据。
+7. 范围与条件：逐条检查知识便签和答案是否把“主要/通常/在指定条件下”变成“全部/唯一/必然”，是否把过程的一个阶段、一个场所或某类对象说成整体规律。用一个实际反例核对这些全称断言；学段简化可以省细节，但不能改变结论。原稿已有条件而便签/答案漏掉时也要修订。
+8. 绘本连续性：同一角色、称谓、术语与叙述视角应跨页一致，前后步骤不能矛盾。只修影响理解的问题，不因页短而增加环境描写或无关知识。
 
 严格性要求：5 分表示"专家亲手编的、可以直接拿去上课"；4 分表示"可以交，只有小瑕疵"；3 分表示"及格但普通"；2 分表示"空泛或跑题"；0-1 分表示"必须重做"。**不要给面子分。**
 
@@ -581,12 +640,13 @@ async def review_teaching_quality(*, kind: str, topic: str, candidate: Mapping[s
 - 反过来，长而空的东西 expert_depth 仍然是 1-2 分；
 - 扣分要扣在"说了什么"，不是"说了多少"。判 specificity 时看有没有具体名词、数值、条件，而不是看字数。
 - 只有当内容短到**无法承载它声称要讲的东西**时，才因为短而扣分，并在 issue 里写清缺的是哪一块。
+- 用户题目明确给出的前提可以直接使用，不要求讲稿再次证明此前提。区分“题目已知条件”和“由计算推得的结论”；不要把前者误报成循环论证。只有实际使用了未给出且不成立的条件，才列为高严重度问题。
 
 普通对话能力不足以判断学科细节时，只判断可判断的维度，宁可只挑得出 3 个真问题，也不要凑数。
 
 产物类型：{kind}
-被要求的主题：{_flat(topic, 200) or '（未提供）'}
-学习目标：{_flat(learning_goal, 300) or '（未提供）'}
+被要求的主题：{_flat(topic, 1000) or '（未提供）'}
+学习目标：{_flat(learning_goal, 1000) or '（未提供）'}
 
 候选产物：
 {json.dumps(payload["candidate"], ensure_ascii=False)[:28000]}
@@ -616,11 +676,14 @@ async def review_teaching_quality(*, kind: str, topic: str, candidate: Mapping[s
   要挑就挑可验证的：下标算错、结论与过程矛盾、该有的步骤缺失、答案本身不对；
 - recommended_constraint 必须是可以直接执行的重写要求，不要写"提升质量"这种话；
 - 分数 0 到 5；
-- 只输出 JSON。"""
+- 只输出 JSON。
+{scope}"""
     llm = await get_llm_service()
-    raw = await llm.generate(prompt, max_tokens=2400, response_format="json")
+    value = await _generate_review_json(llm, prompt, max_tokens=2400)
+    if value.get("verdict") not in {"pass", "revise", "block"} or not isinstance(value.get("issues"), list):
+        raise ValueError("content reviewer returned no valid verdict")
     return normalize_teaching_review(
-        _extract_json(raw), round_number=round_number, prescan_issues=prescan_issues,
+        value, round_number=round_number, prescan_issues=prescan_issues,
     )
 
 

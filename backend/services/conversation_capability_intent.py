@@ -23,10 +23,13 @@ _logger = logging.getLogger("rjianb.conversation_capability.intent")
 
 
 CAPABILITY_OUTCOMES = {
+    "AUDIO_LESSON", "FLASHCARDS",
     "CODE_LAB", "ASSESSMENT", "PRACTICAL_GUIDE", "HANDOUT",
     "PRESENTATION", "MINDMAP", "VIDEO", "STORYBOOK", "DEMONSTRATE", "CONVERSATION_ONLY",
 }
 ACTIVITY_BY_OUTCOME = {
+    "AUDIO_LESSON": "AUDIO_LESSON_CREATION",
+    "FLASHCARDS": "FLASHCARD_CREATION",
     "CODE_LAB": "HANDS_ON_PROGRAMMING",
     "ASSESSMENT": "KNOWLEDGE_VERIFICATION",
     "PRACTICAL_GUIDE": "STEP_BY_STEP_ACTION",
@@ -74,19 +77,29 @@ def _negative_constraints(message: str) -> tuple[str, ...]:
     """Recognise only explicit veto/control clauses, never positive intent."""
     text = _compact(message)
     constraints: list[str] = []
-    negative = r"(?:先别|别|不要|不用|暂时不|不想)"
+    # A veto applies within its clause. In particular, the 别 in 分别 and a
+    # rejected assessment must not veto an explicitly requested blackboard.
+    negative = r"(?:先别|(?<!分)别|不要|不用|暂时不|不想|不(?=生成|制作|安排|进行|做|出))"
     if re.search(negative + r"[^，,。.!！?？]{0,10}(?:代码|写|敲|实现|跑|动手)", text, re.I) \
             or "今天不想动手" in text:
         constraints.append("NO_CODE_LAB")
-    if re.search(negative + r"[^，,。.!！?？]{0,10}(?:考|出题|测验|测我|问我)", text, re.I):
+    if re.search(negative + r"[^，,。.!！?？；;]{0,10}(?:考|出题|选择题|判断题|填空题|练习题|测评|测验|小测|测我|问我)", text, re.I):
         constraints.append("NO_ASSESSMENT")
-    if re.search(negative + r"[^，,。.!！?？]{0,10}(?:生成|做东西|产物|资料|讲义|整理|提示|追问|推荐|打扰)", text, re.I) \
+    artifact_controls = "，".join(
+        clause for clause in re.split(r"[，,。.!！?？；;]", text)
+        if not re.search(negative + r".{0,10}(?:考|出题|测评|测验|小测|黑板|板书)", clause)
+    )
+    if re.search(negative + r"[^，,。.!！?？]{0,10}(?:生成|做东西|产物|资料|讲义|整理|提示|追问|推荐|打扰)", artifact_controls, re.I) \
             or re.search(r"(?:先)?让我自己想|我先想一会|你先听我说完", text, re.I):
         constraints.append("NO_ARTIFACT")
-    if re.search(r"(?:只|先).{0,6}(?:解释|讲解|说思路|回答)", text, re.I) \
+    explanation_controls = "，".join(
+        clause for clause in re.split(r"[，,。.!！?？；;]", text)
+        if not re.search(r"(?:用|做|在).{0,3}(?:黑板|板书)", clause)
+    )
+    if re.search(r"(?:只|先)[^，,。.!！?？；;]{0,6}(?:解释|讲解|说思路|回答)", explanation_controls, re.I) \
             or "我只是问问" in text:
         constraints.append("EXPLANATION_ONLY")
-    if re.search(r"(?:先别|别|不要|不用|不必|无需).{0,10}(?:画|图|可视化|黑板|板书)", text, re.I) \
+    if re.search(r"(?:先别|(?<!分)别|不要|不用|不必|无需)[^，,。.!！?？；;]{0,10}(?:画|图|可视化|黑板|板书)", text, re.I) \
             or re.search(r"(?:把)?黑板(?:擦|清)(?:掉|了)|不用黑板|别用黑板|我想自己写板书", text, re.I) \
             or re.search(r"(?:我想|让我)?自己先画|我自己来画|简单说一句就行|一句话就行", text, re.I):
         constraints.append("NO_DEMONSTRATION")
@@ -150,6 +163,8 @@ def _model_prompt(base: CapabilityIntentDecision) -> str:
     return f"""你是 DARYA 对话内的活动意图分类器。你的唯一任务是判断“用户这一轮明确想进行什么活动”。不要回答用户，不要执行活动，不输出推理过程。
 
 可选活动：
+- AUDIO_LESSON_CREATION -> AUDIO_LESSON：用户要可播放的音频课或把学习资料变成能听的课。
+- FLASHCARD_CREATION -> FLASHCARDS：用户要可翻卡复习的记忆卡、闪卡或复习卡组。
 - HANDS_ON_PROGRAMMING -> CODE_LAB：用户要亲自在编程任务中写、补或实现代码。
 - KNOWLEDGE_VERIFICATION -> ASSESSMENT：用户要通过题目、提问或测验检验掌握情况。
 - STEP_BY_STEP_ACTION -> PRACTICAL_GUIDE：用户要一份现在可以照着执行的步骤或操作引导。
@@ -181,7 +196,7 @@ def _model_prompt(base: CapabilityIntentDecision) -> str:
 - “这张图是什么意思”是在问现有内容，选 CONVERSATION_ONLY。
 
 只输出一个 JSON 对象，字段必须完整：
-{{"outcome":"CODE_LAB|ASSESSMENT|PRACTICAL_GUIDE|HANDOUT|PRESENTATION|MINDMAP|VIDEO|STORYBOOK|DEMONSTRATE|CONVERSATION_ONLY","desired_activity":"HANDS_ON_PROGRAMMING|KNOWLEDGE_VERIFICATION|STEP_BY_STEP_ACTION|DURABLE_MATERIAL|PRESENTATION_CREATION|MINDMAP_CREATION|VIDEO_CREATION|STORYBOOK_CREATION|VISUAL_DEMONSTRATION|CONVERSATION","confidence":0.0,"reason_code":"snake_case","explicit_activity_request":false,"wants_self_attempt":false,"wants_explanation":false,"evidence_span":"来自当前消息的原文"}}
+{{"outcome":"CODE_LAB|ASSESSMENT|PRACTICAL_GUIDE|HANDOUT|PRESENTATION|MINDMAP|VIDEO|STORYBOOK|DEMONSTRATE|AUDIO_LESSON|FLASHCARDS|CONVERSATION_ONLY","desired_activity":"HANDS_ON_PROGRAMMING|KNOWLEDGE_VERIFICATION|STEP_BY_STEP_ACTION|DURABLE_MATERIAL|PRESENTATION_CREATION|MINDMAP_CREATION|VIDEO_CREATION|STORYBOOK_CREATION|VISUAL_DEMONSTRATION|AUDIO_LESSON_CREATION|FLASHCARD_CREATION|CONVERSATION","confidence":0.0,"reason_code":"snake_case","explicit_activity_request":false,"wants_self_attempt":false,"wants_explanation":false,"evidence_span":"来自当前消息的原文"}}
 
 当前用户消息：{json.dumps(base.user_goal, ensure_ascii=False)}
 领域语境：{json.dumps(base.domain_context, ensure_ascii=False)}
@@ -365,6 +380,8 @@ async def _structured_model_decision(base: CapabilityIntentDecision, *, llm: Any
 def _named_capability_fallback(base: CapabilityIntentDecision) -> CapabilityIntentDecision:
     """Degraded compatibility for exact product names, never paraphrases."""
     names = {
+        "AUDIO_LESSON": ("音频课", "有声课", "audio lesson"),
+        "FLASHCARDS": ("记忆卡", "闪卡", "复习卡", "flashcards"),
         "CODE_LAB": ("code lab", "代码练习"),
         "ASSESSMENT": ("assessment", "测评", "测验", "小测"),
         "PRACTICAL_GUIDE": ("practical guide", "实操指南"),
@@ -387,10 +404,8 @@ def _named_capability_fallback(base: CapabilityIntentDecision) -> CapabilityInte
         if "NO_ARTIFACT" in base.negative_constraints \
                 or outcome == "CODE_LAB" and "NO_CODE_LAB" in base.negative_constraints \
                 or outcome == "ASSESSMENT" and "NO_ASSESSMENT" in base.negative_constraints:
-            return _conversation(
-                base, reason="named_capability_explicitly_vetoed", confidence=.99,
-                source="named_capability_fallback", evidence_span=label,
-            )
+            # Another clause may explicitly request a different capability.
+            continue
         if outcome == "CODE_LAB" and not _programming_context(
             " ".join([base.user_goal, base.domain_context, *base.recent_conversation_context])
         ):
@@ -439,7 +454,7 @@ def _natural_capability_fallback_v2(base: CapabilityIntentDecision) -> Capabilit
     full_context = " ".join([base.user_goal, base.domain_context, *base.recent_conversation_context])
     patterns: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("ASSESSMENT", (
-            r"(?:给我|帮我|请|直接)?(?:出|来|做|生成|安排)(?:一套|几道|一组|一份)?[^，。！!?]{0,24}(?:真题|模拟题|练习题|测试题|题目)",
+            r"(?:给我|帮我|请|直接)?(?:出|来|做|生成|安排)(?:一套|几道|一组|一份)?[^，。！!?]{0,24}(?:真题|模拟题|练习题|测试题|选择题|判断题|填空题|题目)",
             r"(?:测一下我|测测我|考考我|给我测|做个小测)",
         )),
         ("PRESENTATION", (

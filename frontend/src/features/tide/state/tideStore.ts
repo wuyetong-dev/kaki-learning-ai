@@ -416,7 +416,10 @@ export const useTideStore = create<TideState>((set, get) => ({
             conversations = [selected, ...conversations];
           }
         }
-        selected ??= conversations[0] ?? null;
+        // 本机指针指向的会话已不存在时，不拿"最近一条"顶替它：那会把学生
+        // 送进另一段对话，而界面看起来像是正常接续。指针失效就只清指针，
+        // 让历史列表自己说话；没有指针（首次进入）才落到最近一条。
+        if (!candidate) selected ??= conversations[0] ?? null;
         persistThread(selected?.thread_id ?? null);
         const savedView = readViewState();
         const restoresSelectedThread = Boolean(selected && savedView.threadId === selected.thread_id);
@@ -1167,15 +1170,44 @@ export const useTideStore = create<TideState>((set, get) => ({
     let threadId = get().currentThreadId;
     if (!threadId) {
       set({ sendInFlight: true });
+      // 刷新或热更新后 store 会被重置为空。此刻 currentThreadId 为空只说明
+      // "还没恢复"，不等于"一条会话都不存在"。先把恢复等完再判断，否则这一轮
+      // 续发会被悄悄送进一条新会话——历史会话错绑就是这么发生的。
       try {
-        threadId = await get().createThread();
+        if (get().loadState !== 'ready') await get().hydrate();
       } catch {
-        set({ sendInFlight: false });
+        // hydrate 自己会把失败落到 loadState='error'，这里不代替它吞掉判断。
+      }
+      if (get().loadState === 'error') {
+        set({
+          sendInFlight: false,
+          error: '这段对话还没加载出来，输入已保留。请重试加载后再发送。',
+        });
         return;
       }
+      threadId = get().currentThreadId;
       if (!threadId) {
-        set({ sendInFlight: false });
-        return;
+        const pointer = candidateThreadId();
+        if (pointer || get().conversations.length > 0) {
+          // 本机记着上次的会话、或历史里已有别的会话，却没恢复出可用的那条。
+          // 不替学生决定去哪一条，保留输入让他自己选。
+          set({
+            sendInFlight: false,
+            error: '上次的对话没能接上，输入已保留。请在历史里选一个会话，或新建会话后再发送。',
+          });
+          return;
+        }
+        // 确实一条会话都没有：这时新建才是正确动作。
+        try {
+          threadId = await get().createThread();
+        } catch {
+          set({ sendInFlight: false });
+          return;
+        }
+        if (!threadId) {
+          set({ sendInFlight: false });
+          return;
+        }
       }
     }
 

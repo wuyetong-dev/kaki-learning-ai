@@ -184,3 +184,5 @@
   color: var(--muted); font-size: 13px; text-align: center;
 }
 .pictureBookFact { color: var(--muted); font-size: 13.5px; }
+.treeNote { display: block; margin-top: 4px; font-size: 14px; line-height: 1.6; color: var(--text-secondary, #5f615b); white-space: pre-wrap; }
+.mindmap summary { cursor: pointer; }

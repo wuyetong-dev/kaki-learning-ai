@@ -525,6 +525,8 @@ def _progress_after_orchestration(cognition: object) -> str:
     if research is not None and bool(getattr(research, "needed", False)):
         return "这件事得先查一下，我这就去"
     labels = {
+        "AUDIO_LESSON": "这轮给你做一节能听的音频课",
+        "FLASHCARDS": "这轮给你做一组复习记忆卡",
         "HANDOUT": "这轮给你整理一份能留下的资料",
         "PRACTICAL_GUIDE": "这轮给你一份照着做的步骤",
         "ASSESSMENT": "这轮出几道题看看你到哪了",
@@ -1774,12 +1776,12 @@ async def chat_quick(
                                     str(row.get("content") or "")[:1200]
                                     for row in server_history[-12:] if isinstance(row, dict)
                                 ]
-                            deliverables = list(brief.get("deliverables") or [])
-                            request_payload["topic"] = (
-                                str(deliverables[0])[:80]
-                                if deliverables
-                                else str(brief.get("goal") or request.message)[:80]
-                            )
+                            # The selected executor already owns the subject.
+                            # A deliverable describes a format (e.g. a 90-second
+                            # video), and must never replace that subject.
+                            request_payload["topic"] = str(
+                                request_payload.get("topic") or brief.get("goal") or request.message
+                            )[:160]
                             if conversation_capability_action.get("kind") == "PRESENTATION":
                                 request_payload["learning_goal"] = str(
                                     brief.get("goal") or request.message
@@ -2836,6 +2838,11 @@ async def chat_quick(
             )
             full_text = ""
             used_stream = False
+            if saved_long_term_memory is not None:
+                # Saving a preference must not consume the learner's question
+                # in the same turn. Report the save, then let the normal tutor
+                # answer with the newly saved memory in its context.
+                yield f"data: {json.dumps({'type': 'long_term_memory_saved', 'snapshot': long_term_memory_snapshot([saved_long_term_memory], reason='saved')}, ensure_ascii=False)}\n\n"
             # 资料卡和本轮答复是两件事，不能互相顶替。
             #
             # 2026-09-23 实测的新账号旅程：他描述完整个处境并说「你直接告诉我怎么弄吧」，
@@ -2866,14 +2873,6 @@ async def chat_quick(
                 begin_runtime_operation(
                     request_user_id, request.thread_id, "chat_streaming"
                 )
-                yield f"data: {json.dumps({'type': 'agent_content', 'agent': 'tutor_response', 'resource_type': 'tutor_response', 'preview': full_text}, ensure_ascii=False)}\n\n"
-            elif saved_long_term_memory is not None:
-                full_text = "记住了。以后遇到相关问题，我会直接按这个来。"
-                used_stream = True
-                begin_runtime_operation(
-                    request_user_id, request.thread_id, "chat_streaming"
-                )
-                yield f"data: {json.dumps({'type': 'long_term_memory_saved', 'snapshot': long_term_memory_snapshot([saved_long_term_memory], reason='saved')}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'type': 'agent_content', 'agent': 'tutor_response', 'resource_type': 'tutor_response', 'preview': full_text}, ensure_ascii=False)}\n\n"
             elif saved_memory_action:
                 full_text = saved_memory_action["confirmation"]
@@ -2977,13 +2976,6 @@ async def chat_quick(
                     )
                     if action_directive:
                         system_prompt = system_prompt + "\n\n" + action_directive
-                    planned_action_directive = build_planned_action_directive(
-                        conversation_capability_action,
-                    )
-                    if planned_action_directive:
-                        system_prompt = (
-                            system_prompt + "\n\n" + planned_action_directive
-                        )
                     if tide_evidence_bundle is not None:
                         system_prompt = (
                             system_prompt
@@ -3081,6 +3073,17 @@ async def chat_quick(
                                 explicit_response_constraint,
                             )
                         )
+                # Tool receipts own what can be promised about the delivered
+                # UI. Put this after advisory work briefs and model plans,
+                # which can otherwise invent scenes or unreturned task names.
+                planned_action_directive = build_planned_action_directive(
+                    conversation_capability_action,
+                )
+                if planned_action_directive:
+                    system_prompt = (
+                        system_prompt + "\n\n本轮交付的实际能力与对话边界：\n"
+                        + planned_action_directive
+                    )
                 logger.info("[prompt] user=%s %s", request_user_id, system_prompt.report())
                 dumped = dump_prompt(
                     str(system_prompt),
@@ -3235,6 +3238,10 @@ async def chat_quick(
                             enforce_action_execution_response(
                                 contracted_text,
                                 darya_action_execution,
+                                fulfilled_capability=bool(
+                                    conversation_capability_action
+                                    and conversation_capability_action.get("status") == "ready"
+                                ),
                             )
                         )
                     if contracted_text != full_text or (

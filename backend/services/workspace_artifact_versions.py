@@ -324,6 +324,9 @@ async def build_public_projection(
     # historical version content and its digest remain untouched.
     if item.type == "workspace_video" and version.id == item.current_version_id:
         current_video = public_data_from_item(item)
+        for key in ("status", "safe_error", "error_code", "status_updated_at"):
+            if key in current_video:
+                data[key] = current_video[key]
         if str(current_video.get("status") or "") == "ready":
             for key in (
                 "video_url", "transcript", "duration_sec", "key_points",

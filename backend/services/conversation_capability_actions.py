@@ -61,7 +61,7 @@ from services.workspace_artifact_versions import build_public_projection, get_ow
 from services.workspace_task_contracts import AgentType, SemanticAction, SemanticRoute
 
 
-ACTION_KINDS = {"HANDOUT", "PRACTICAL_GUIDE", "ASSESSMENT", "CODE_LAB", "PRESENTATION", "MINDMAP", "VIDEO", "STORYBOOK", "DEMONSTRATE"}
+ACTION_KINDS = {"HANDOUT", "PRACTICAL_GUIDE", "ASSESSMENT", "CODE_LAB", "PRESENTATION", "MINDMAP", "VIDEO", "STORYBOOK", "DEMONSTRATE", "AUDIO_LESSON", "FLASHCARDS"}
 ACTION_STATUSES = {"planned", "preparing", "reviewing", "ready", "failed"}
 _CAREER_LEARNING_GOAL = re.compile(
     r"(?:学|把).{0,24}(?:Python|编程).{0,24}(?:找工作|就业|求职|转行)", re.I,
@@ -82,6 +82,14 @@ def _sha(value: str) -> str:
 
 def _compact(message: str) -> str:
     return re.sub(r"\s+", "", str(message or "")).strip()
+
+
+def _video_duration_sec(message: str) -> int:
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(秒|分钟|分)(?:钟)?", message)
+    if not match:
+        return 45
+    seconds = float(match.group(1)) * (60 if match.group(2) != "秒" else 1)
+    return max(15, min(600, round(seconds)))
 
 
 def _confirmed_user_context(
@@ -285,10 +293,15 @@ def _blackboard_script(demonstration: Mapping[str, Any], previous_intent: Any) -
     # 板子收笔时留下那句"记住这一句"，让最后一眼停在要点上，而不是停在一根箭头上。
     # 这句话本来就印在对话里，这里只是把它放回板子最后的一拍。
     steps = [step for step in (script.get("steps") or []) if step.get("ops") or step.get("narration")]
-    takeaway = _board_takeaway([
+    takeaway_items = [
         item for item in ((demonstration.get("current_intent") or {}).get("items") or [])
         if isinstance(item, Mapping)
-    ])
+    ]
+    if demonstration.get("operation") == "mutation":
+        changed = set((demonstration.get("semantic_receipt") or {}).get("changedSemanticIds") or [])
+        focused = [item for item in takeaway_items if item.get("id") in changed]
+        takeaway_items = focused or takeaway_items
+    takeaway = _board_takeaway(takeaway_items)
     if takeaway and steps:
         steps.append({"narration": takeaway, "ops": []})
     if steps:
@@ -427,6 +440,8 @@ def _base_trace(kind: str) -> list[dict[str, str]]:
             ),
         ]
     action_label = {
+        "AUDIO_LESSON": "音频课",
+        "FLASHCARDS": "记忆卡",
         "HANDOUT": "针对性短资料",
         "PRACTICAL_GUIDE": "实操引导",
         "ASSESSMENT": "分层测评",
@@ -445,6 +460,8 @@ def _base_trace(kind: str) -> list[dict[str, str]]:
 
 
 def _assistant_copy(kind: str, support_level: str) -> tuple[str, str]:
+    if kind in {"AUDIO_LESSON", "FLASHCARDS"}:
+        return ("我会根据当前材料生成可播放的音频课。" if kind == "AUDIO_LESSON" else "我会根据当前材料生成可翻卡复习的记忆卡。", "成品会保存在我的资料里。")
     weak = support_level in {"L3", "L4", "L5"}
     if kind == "HANDOUT":
         # 这段必须与主题无关。它以前写死的是闭包主题的讲稿（「读取和重绑定」），
@@ -479,6 +496,11 @@ def _assistant_copy(kind: str, support_level: str) -> tuple[str, str]:
             "我会把这个主题交给真实的视频生成链，并把生成进度留在这轮对话里。",
             "只有视频任务真正创建后才会显示产物，不用脚本或文案冒充视频。",
         )
+    if kind == "CODE_LAB":
+        return (
+            "我会按你这次的问题生成可编辑的代码练习。",
+            "自己补代码，先运行，再提交判定。",
+        )
     if kind == "STORYBOOK":
         return (
             "我会打开产品里的视觉绘本创作器，让你从当前主题直接开始生成。",
@@ -496,6 +518,8 @@ def _assistant_copy(kind: str, support_level: str) -> tuple[str, str]:
 
 
 _KIND_DELIVERABLE = {
+    "AUDIO_LESSON": "一节可播放的音频课",
+    "FLASHCARDS": "一组可复习的记忆卡",
     "HANDOUT": "一份可保存的讲义",
     "PRACTICAL_GUIDE": "一份可保存的实操指南",
     "ASSESSMENT": "一套服务端判定的题",
@@ -519,18 +543,36 @@ def build_planned_action_directive(action: Mapping[str, Any] | None) -> str:
         return ""
     kind = str(action.get("kind") or "").upper()
     if kind == "DEMONSTRATE":
+        intent = (action.get("demonstration") or {}).get("current_intent") or {}
         return (
-            "本轮你会同时把关键关系画到黑板上。黑板上只写关系和步骤，不要抄成一段讲解；"
-            "对话里给出你此刻的判断和下一步。"
+            "本轮板书已按下面的语义生成。请依据这份本轮板书讲解，核对每个数值、公式和结论，"
+            "不要沿用上一轮板书的主题，不要另编一个与图中曲线、交点或步骤矛盾的结论。"
+            "对话直接解释本轮问题；不添加‘初稿、最小动作、验收方式’等工作模板。\n"
+            + json.dumps({"title": intent.get("title"), "items": intent.get("items"), "relations": intent.get("relations")}, ensure_ascii=False)
+        )
+    if kind == "CODE_LAB":
+        return (
+            "本轮按学生当前请求生成独立代码练习。对话用一到两句话指出本题最该注意的知识边界。"
+            "练习尚未返回，不能编造函数名、测试数量或具体界面内容，不要提前给完整答案。"
+            "只说明打开练习后自己补代码，先运行再提交判定。"
         )
     deliverable = _KIND_DELIVERABLE.get(kind)
     if not deliverable:
         return ""
+    if kind == "VIDEO":
+        return (
+            "本轮视频任务由专用生成器处理，实际可用能力是配音与逐句讲解卡。"
+            "对话只用一到两句话说明一个本题值得观察的知识关系，不能预告任何尚未返回的具体画面、动画、分镜或旁白字数。"
+            "不要声称三块正方形会拼合、曲线会动态移动或一定出现某种标注；以最终视频实际内容为准。"
+        )
     return (
         f"本轮你已经在为这位用户准备{deliverable}，它会作为独立资料卡交付，内容不由你写。"
         "所以这一轮的回答不要复述那份资料的正文，也不要用「正在生成」「马上就好」占位："
         "给出你此刻对他的处境的判断、现在最该先做的一步、以及做完这一步能看到什么。"
         "资料卡负责可保存的完整版，中心负责让他现在就动起来。"
+        "资料正文尚未返回，不要编造题目细节、题目不重复的结论、判分栏目、颜色标记或未实际存在的界面控件；"
+        "只描述这次约定的用途与真实操作：资料准备好后打开，按页面提示使用。"
+        + (f"本次视频目标时长约 {(action.get('request_payload') or {}).get('duration_sec', 45)} 秒；实际时长以生成后的媒体为准，不承诺尚未生成的动画。" if kind == "VIDEO" else "")
     )
 
 
@@ -903,6 +945,32 @@ async def plan_conversation_capability(
     )
     if kind not in ACTION_KINDS:
         return None
+    if kind == "CODE_LAB" and v2_authoritative:
+        return {
+            "action_key": "pc03a_" + _sha(f"{user_id}\0{thread_id}\0{message_id}\0{message}")[:40],
+            "source_message_id": message_id, "assistant_message_id": assistant_message_id,
+            "kind": kind, "status": "planned", "artifact": None,
+            "assistant_response": "我会按你这次的问题生成代码练习，留出函数体让你自己写。",
+            "reason": "先编辑和运行；明确提交后才由服务端测试判定。",
+            "trace": _base_trace(kind), "retryable": False,
+            "request_payload": {"goal_code_lab": True, "topic": message[:160]},
+        }
+    if kind in {"AUDIO_LESSON", "FLASHCARDS"}:
+        source = None
+        for row in reversed(list(recent_history or [])):
+            source_action = row.get("conversation_action") or {}
+            candidate = source_action.get("artifact") or {} if source_action.get("status") == "ready" else {}
+            if candidate.get("artifact_id") and candidate.get("kind") in {"document", "lecture"}:
+                source = int(candidate["artifact_id"])
+                break
+        copy, reason = _assistant_copy(kind, "L2")
+        return {
+            "action_key": "pc03a_" + _sha(f"{user_id}\0{thread_id}\0{message_id}\0{message}")[:40],
+            "source_message_id": message_id, "assistant_message_id": assistant_message_id,
+            "kind": kind, "status": "planned", "assistant_response": copy, "reason": reason,
+            "artifact": None, "trace": _base_trace(kind), "retryable": False,
+            "request_payload": {"source_artifact_id": source, "topic": str(message)[:200]},
+        }
     if kind == "ASSESSMENT" and (route is None or str(route.current_node_id) != KNOWLEDGE_NODE):
         action_key = "pc03a_" + _sha(f"{user_id}\0{thread_id}\0{message_id}\0{message}")[:40]
         question_count, requested_count = _explicit_assessment_count(message)
@@ -1003,7 +1071,10 @@ async def plan_conversation_capability(
             "artifact": None,
             "trace": _base_trace(kind),
             "retryable": False,
-            "request_payload": {"topic": str(message or "学习资料").strip()[:160]},
+            "request_payload": {
+                "topic": str(message or "学习资料").strip()[:160],
+                **({"duration_sec": _video_duration_sec(message)} if kind == "VIDEO" else {}),
+            },
         }
     if kind in {"HANDOUT", "PRACTICAL_GUIDE"} and (state is None or route is None):
         topic = _generic_resource_topic(message)
@@ -1034,11 +1105,11 @@ async def plan_conversation_capability(
                     )
                     + "本轮用户原话：" + re.sub(r"\s+", " ", str(message or "")).strip()[:500] + "。"
                     + "根据用户真实目标与限制生成可直接使用的资料；"
-                    + ("优先给出按顺序可执行的步骤、检查点和下一步。" if kind == "PRACTICAL_GUIDE" else "结构清楚，标出适用前提与待核实信息。")
+                    + ("优先给出按顺序可执行的步骤、检查点和下一步。" if kind == "PRACTICAL_GUIDE" else "结构清楚，用具体例子解释原理。")
                     + "不得用估算值填补缺失的用户数据；不得在用户完成任务前声称其已获得某项能力。"
                     + "只把用户原话当作个人事实，禁止推断学校层次、毕业时间、资格、能力或优势；"
-                    + "无可核对来源时，政策、院校、考试科目、岗位、数量和分数只进入待核实清单，不得写成结论。"
-                    + "方向建议必须带前提；计划须有时间边界、完成信号和减量回退。"
+                    + "若主题涉及升学政策或职业选择，才核对相关院校、考试科目、岗位、分数等现实信息；无来源的现实信息列出明确核对项。"
+                    + "若用户要求计划，则提供时间边界与完成信号。普通知识讲义直接讲解，不添加与主题无关的学段待确认、教材版本、官方口径或免责段落。"
                     + "不得把检索、整理、比较等核心认知劳动全部交回用户自行完成；先交付现有信息足以支持的成果，现实信息不足时列出明确核对项并说明可在后续对话中继续核对。"
                 ),
             },
@@ -1458,6 +1529,15 @@ async def prepare_conversation_capability(
     kind = str(action.get("kind") or "")
     if kind not in ACTION_KINDS:
         raise ValueError("CONVERSATION_ACTION_KIND_INVALID")
+    if kind == "VIDEO" and action.get("artifact") and action.get("status") == "failed":
+        if background_tasks is None:
+            raise ValueError("VIDEO_BACKGROUND_EXECUTION_UNAVAILABLE")
+        from services.video_generation_jobs import execute_video_job, retry_video_job
+        video_id = int(action["artifact"]["artifact_id"])
+        await retry_video_job(db, user_id=user_id, artifact_id=video_id)
+        background_tasks.add_task(execute_video_job, artifact_id=video_id, user_id=user_id)
+        action.update(status="preparing", retryable=False, error_message=None)
+        return await _update_action(db, session=session, index=index, action=action)
     if kind == "DEMONSTRATE":
         return action
 
@@ -1473,6 +1553,18 @@ async def prepare_conversation_capability(
     action["theme"] = theme_key
     await _update_action(db, session=session, index=index, action=action)
     try:
+        if kind in {"AUDIO_LESSON", "FLASHCARDS"}:
+            from services.audio_lesson_service import generate_audio_lesson
+            from services.flashcard_service import generate_flashcard_deck
+            payload = dict(action.get("request_payload") or {})
+            generate = generate_audio_lesson if kind == "AUDIO_LESSON" else generate_flashcard_deck
+            item = await generate(db, user_id=user_id, thread_id=session.thread_id,
+                                  source_artifact_id=payload.get("source_artifact_id"), topic=payload.get("topic") or "")
+            projection = await build_public_projection(db, user_id=user_id, artifact_id=item.id)
+            session, index, action = await _owned_action(db, user_id=user_id, action_key=action_key)
+            action.update(status="ready", artifact=_binding(projection, reason=str(action.get("reason") or ""), status="ready"))
+            action["trace"] = [*list(action.get("trace") or []), _trace_step("生成资料", "内容校验通过，成品已保存。", "Study Resources")]
+            return await _update_action(db, session=session, index=index, action=action)
         if kind in {"HANDOUT", "PRACTICAL_GUIDE"} and action.get("request_payload"):
             payload = dict(action.get("request_payload") or {})
             topic = str(payload.get("topic") or "针对性资料")[:120]
@@ -1570,6 +1662,38 @@ async def prepare_conversation_capability(
             ]
             return await _update_action(db, session=session, index=index, action=action)
 
+        if kind == "CODE_LAB" and (action.get("request_payload") or {}).get("goal_code_lab"):
+            payload = dict(action["request_payload"])
+            goal = str(payload.get("topic") or "Python函数练习")
+            concept = "code-goal:" + _sha(goal)[:24]
+            graph, node = await _ensure_graph_node_for_darya_route(
+                db, user_id=user_id, thread_id=session.thread_id,
+                route=SimpleNamespace(domain_id="goal-code-lab", current_node_id=concept, learner_goal=goal),
+                state=SimpleNamespace(concept_key=goal, mastery_estimate=0),
+            )
+            external = "code-request:" + _sha(action_key)[:24]
+            plan = await db.scalar(select(GraphResourcePlan).where(GraphResourcePlan.graph_id == graph.id, GraphResourcePlan.external_id == external))
+            if plan is None:
+                plan = GraphResourcePlan(graph_id=graph.id, node_id=node.id, external_id=external,
+                    continuity_key=external, resource_type="CODE", purpose=goal,
+                    generation_spec={"decision":"GOAL_FUNCTION_LAB", "topic":goal,
+                                     "instruction":str(payload.get("generation_context") or ""), "source_ref":f"conversation:{action_key}"},
+                    required_inputs=["current_user_request"], trigger="EXPLICIT_SEMANTIC_INTENT",
+                    status="planned", priority=98, thread_id=session.thread_id)
+                db.add(plan); await db.flush()
+                node.resource_plan_ids = [*list(node.resource_plan_ids or []), external]
+            if plan.status == "failed" and plan.artifact_id is None:
+                plan.status = "planned"; plan.execution_task_id = None
+                await db.commit()
+            item = await materialize_resource_plan(db, user_id=user_id, thread_id=session.thread_id,
+                graph_id=graph.id, node_id=node.id, resource_plan_id=plan.id,
+                execution_key=f"{action_key}:materialize:{datetime.utcnow().timestamp()}")
+            projection = await build_public_projection(db, user_id=user_id, artifact_id=item.id)
+            session, index, action = await _owned_action(db, user_id=user_id, action_key=action_key)
+            action["status"] = "reviewing"
+            action["artifact"] = _binding(projection, reason=action["reason"], status="reviewing")
+            return await _update_action(db, session=session, index=index, action=action)
+
         if kind in {"PRESENTATION", "MINDMAP", "VIDEO"}:
             from routers.workspace_agents import (
                 MindmapRequest,
@@ -1613,6 +1737,7 @@ async def prepare_conversation_capability(
                 result = await generate_video(
                     VideoRequest(
                         thread_id=session.thread_id, topic=topic, confirmed=True, theme=theme_key,
+                        duration_sec=int(payload.get("duration_sec") or 45),
                         instruction=str(payload.get("generation_context") or "")[:1900],
                     ),
                     background_tasks=background_tasks,
@@ -1623,9 +1748,9 @@ async def prepare_conversation_capability(
             artifact_id = int(artifact_data["artifact_id"])
             projection = await build_public_projection(db, user_id=user_id, artifact_id=artifact_id)
             session, index, action = await _owned_action(db, user_id=user_id, action_key=action_key)
-            action["status"] = "ready"
+            action["status"] = "preparing" if kind == "VIDEO" else "ready"
             action["artifact"] = _binding(
-                projection, reason=str(action.get("reason") or ""), status="ready",
+                projection, reason=str(action.get("reason") or ""), status=action["status"],
             )
             action["trace"] = [
                 *list(action.get("trace") or []),
@@ -1957,8 +2082,15 @@ def _review_invariants(
             raise ValueError("CODE_LAB_REVIEW_JUDGE_MISSING")
         if "judge_source" in public_text or "__DARYA_JUDGE__" in public_text:
             raise ValueError("CODE_LAB_REVIEW_PRIVATE_LEAKAGE")
-        scores = {"technical_correctness": .98, "starter_code_validity": .96, "judge_consistency": .98, "learner_fit": .96, "answer_leakage": 1.0}
-        summary = "任务、起始代码、可信测试、学习者适配和私有判题隔离均通过。"
+        if judge.get("contract") == "darya.function-judge.v1":
+            validation = dict(private.get("generation_validation") or {})
+            if validation.get("reference_tests_passed") != judge.get("tests_total") or not validation.get("semantic_review"):
+                raise ValueError("CODE_LAB_REVIEW_JUDGE_MISSING")
+            scores = {"reference_tests_passed": 1.0, "starter_is_incomplete": 1.0, "answer_leakage": 1.0}
+            summary = f"参考解实跑通过 {judge['tests_total']} 组测试，起始代码未填答案；题目与当前请求已独立核对。"
+        else:
+            scores = {"technical_correctness": .98, "starter_code_validity": .96, "judge_consistency": .98, "learner_fit": .96, "answer_leakage": 1.0}
+            summary = "任务、起始代码、可信测试、学习者适配和私有判题隔离均通过。"
     return scores, summary
 
 
@@ -2123,5 +2255,17 @@ async def review_conversation_capability(
 async def get_conversation_capability(
     db: AsyncSession, *, user_id: int, action_key: str,
 ) -> dict[str, Any]:
-    _, _, action = await _owned_action(db, user_id=user_id, action_key=action_key)
+    session, index, action = await _owned_action(db, user_id=user_id, action_key=action_key)
+    if action.get("kind") == "VIDEO" and action.get("artifact"):
+        from services.video_generation_jobs import get_owned_video_job, project_video_job
+        item = await get_owned_video_job(db, user_id=user_id, artifact_id=int(action["artifact"]["artifact_id"]))
+        job = project_video_job(item)
+        action["status"] = job["status"] if job["status"] in {"ready", "failed"} else "preparing"
+        action["reason"] = job["summary"]
+        action["retryable"] = job["retryable"]
+        action["error_message"] = job.get("safe_error")
+        action["artifact"]["status"] = action["status"]
+        if job.get("artifact_version_id"):
+            action["artifact"]["version_id"] = job["artifact_version_id"]
+        return await _update_action(db, session=session, index=index, action=action)
     return action

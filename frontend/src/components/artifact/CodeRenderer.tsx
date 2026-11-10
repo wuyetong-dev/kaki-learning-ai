@@ -112,6 +112,7 @@ export function CodeRenderer({
   const submissionIdentityRef = useRef<{ signature: string; requestId: string; idempotencyKey: string } | null>(null);
   const source = artifact.render_payload.content || '';
   const isCodeLab = artifact.canonical?.purpose.experience === 'PERSONALIZED_CODE_LAB';
+  const labTask = artifact.canonical?.blocks.find(block => block.type === 'TASK')?.data.text;
   const lines = useMemo(() => lineNumbered(editing ? draft : source), [draft, editing, source]);
   const selectedRun = runs.find(run => run.run_id === selectedRunId) || runs[0] || null;
 
@@ -272,7 +273,7 @@ export function CodeRenderer({
 
   return <section className={styles.codeRenderer} data-testid="code-renderer" data-single-file="true" data-product={product}>
     {isCodeLab && <section className={styles.labBrief} data-testid="code-lab-brief">
-      <span>迁移任务</span><strong>修复闭包计数器，让状态可以持续更新且互不串联</strong>
+      <span>本次练习</span><strong>{String(labTask || artifact.topic || artifact.title)}</strong>
       <p>先用「运行代码」试一试当前的想法；只有「提交判定」会计入后面的学习安排。</p>
     </section>}
     <div className={styles.fileBar}>

@@ -352,13 +352,14 @@
         page.stage = stages.indexOf(page.stage) >= 0 ? page.stage : (i === 0 ? 'engage' : 'explain');
         page.title = String(page.title || ('第' + (i + 1) + '站')).slice(0, 24);
         page.content = String(page.content || '').trim();
-        page.line = String(page.line || '').replace(/["“”]/g, '').trim().slice(0, 20);
-        page.fact = String(page.fact || '').replace(/["“”]/g, '').trim().slice(0, 30);
+        page.line = String(page.line || '').replace(/["“”]/g, '').trim().slice(0, 400);
+        page.fact = String(page.fact || '').replace(/["“”]/g, '').trim().slice(0, 400);
         page.image_prompt = String(page.image_prompt || request.topic).slice(0, 120);
         return page;
       }).filter(function (page) { return page.content.length > 10; });
 
       if (story.pages.length < 2) return { ok: false, reason: '有效页面不足' };
+      if (story.pages.length !== request.pageCount) return { ok: false, reason: '有效页数与请求不一致，请重新生成' };
 
       // 文本量节奏检查（真实绘本图大字少，页间不宜悬殊）
       story._textWarnings = [];
@@ -454,6 +455,7 @@
 
     generate: function (config, prompt, retryCount) {
       retryCount = retryCount || 0;
+      if (config._imageBlock) return Promise.resolve(config._imageBlock);
       // key 必须覆盖完整提示词：风格基因/设定等公共前缀很长，截断会导致不同页面互相命中缓存
       var cacheKey = hashStr((config.imageModel || '') + '|' + (config.imageSize || '') + '|' + prompt);
       var cached = this.cacheGet(cacheKey);
@@ -473,7 +475,7 @@
       }).then(function (response) {
         if (timeoutId) clearTimeout(timeoutId);
         if (!response.ok) return response.json().catch(function () { return {}; }).then(function (err) {
-          throw { code: 'HTTP_' + response.status, message: (err.error && err.error.message) || ('HTTP ' + response.status) };
+          throw { code: 'HTTP_' + response.status, message: (err.error && err.error.message) || err.detail || ('HTTP ' + response.status) };
         });
         return response.json();
       }).then(function (data) {
@@ -486,6 +488,10 @@
         if (timeoutId) clearTimeout(timeoutId);
         var code = error && error.name === 'AbortError' ? 'TIMEOUT' : (error && error.code) || 'IMAGE_ERROR';
         var message = error && error.message;
+        if (/余额不足|无可用资源包|额度不足|insufficient.*(?:balance|quota)|1113/i.test(String(message || ''))) {
+          config._imageBlock = { ok: false, reason: 'PROVIDER_RESOURCE_UNAVAILABLE', message: '插图服务额度不足，正文可先阅读。' };
+          return config._imageBlock;
+        }
 
         // 瞬时故障（限流/服务端/网络/超时）自动退避重试，最多 2 次
         var transient = code === 'HTTP_429' || code === 'TIMEOUT' ||
@@ -633,6 +639,7 @@
     var self = this;
     handlers = handlers || {};
     request = Object.assign({ topic: '', difficulty: 'middle', pageCount: 4, style: 'colorful' }, request);
+    this.config._imageBlock = null;
 
     var emitStage = function (stage, state, detail) {
       if (handlers.onStage) handlers.onStage(stage, state, detail);
@@ -660,52 +667,25 @@
         return review.story;
       })
       .then(function (story) {
-        // 自洽校对二遍稿：术语统一 / 事实互洽 / 称谓统一 / 视角统一 / 难度适配
-        emitStage('design', 'running', 'DARYA 教研：术语·事实·视角自洽校对…');
-        emitProgress(22, 'DARYA 教研：自洽校对中…');
-        return self._consistencyPass(story, request).then(function (result) {
-          if (result.fixed) {
-            var re = Reviewer.validateStoryboard(result.story, request);
-            if (re.ok) {
-              story = re.story;
-              story._selfCheck = '已修订（术语/事实/视角）';
-            } else {
-              story._selfCheck = '校对稿未过校验，保留原稿';
-            }
-          } else {
-            story._selfCheck = result.skipped ? '未启用（本地模式）' : '通过';
-          }
-          return story;
-        });
-      })
-      .then(function (story) {
-        // 扩写闭环：校对后仍有页面过短（<45字）→ 追加一轮针对性扩写
-        var shortPages = story.pages.filter(function (p) { return p.content.length < 45; }).length;
-        if (!shortPages || !self.config.apiKey) {
-          if (shortPages) story._selfCheck += '，' + shortPages + '页偏短';
-          return story;
+        if (self._storyboardDegraded) {
+          throw { code: 'DESIGN_FAILED', message: '教研模型没有生成当前主题的教学内容，请重试。' };
         }
-        emitStage('design', 'running', 'DARYA 教研：' + shortPages + ' 页文字过短，扩写中…');
-        emitProgress(26, 'DARYA 教研：扩写过短页面…');
-        return self._expansionPass(story, request).then(function (result) {
-          if (result.fixed) {
-            var re2 = Reviewer.validateStoryboard(result.story, request);
-            if (re2.ok) {
-              var before = story.pages.reduce(function (a, p) { return a + p.content.length; }, 0);
-              var after = re2.story.pages.reduce(function (a, p) { return a + p.content.length; }, 0);
-              if (after > before) {                  // 只有确实变厚了才采纳
-                story = re2.story;
-                story._selfCheck += '，已扩写';
-              }
-            }
+        if (typeof self.config.reviewStoryboard !== 'function') {
+          throw { code: 'REVIEW_UNAVAILABLE', message: '教学内容检查尚未接通，请重新打开绘本后重试。' };
+        }
+        emitStage('review', 'running', '正在核对正文、知识便签和测评答案…');
+        emitProgress(27, '正在核对教学内容…');
+        return self.config.reviewStoryboard(story, request).then(function (result) {
+          if (!result || !result.story || !result.content_quality || result.content_quality.verdict !== 'pass') {
+            throw { code: 'REVIEW_FAILED', message: '教学内容尚未通过检查，请重试。' };
           }
-          var still = story.pages.filter(function (p) { return p.content.length < 45; }).length;
-          if (still) story._selfCheck += '，' + still + '页仍偏短';
-          return story;
+          var checked = Reviewer.validateStoryboard(result.story, request);
+          if (!checked.ok) throw { code: 'REVIEW_FAILED', message: checked.reason };
+          return checked.story;
         });
       })
       .then(function (story) {
-        emitStage('design', 'done', '脚本完成：《' + story.title + '》共 ' + story.pages.length + ' 页 · 自洽校对' + (story._selfCheck || ''));
+        emitStage('design', 'done', '脚本完成：《' + story.title + '》共 ' + story.pages.length + ' 页 · 教学内容已检查');
         emitProgress(28, 'DARYA 教研：脚本完成');
 
         emitStage('art', 'running', 'DARYA 插画：绘制' + (story.pages.length + 1) + '张一致性插画');
@@ -714,7 +694,7 @@
           var aiTotal = story._aiImageCount || 0;   // 封面已计入 _aiImageCount
           var detail = aiTotal > 0
             ? '插画完成：' + aiTotal + '/' + total + ' 张 AI 插图（' + (story.panel_mode === 'grid' ? '四格联画一次成型' : story.panel_mode === 'single-fallback' ? '联画回退逐页' : '逐页') + '）' + (aiTotal < total ? '，其余由场景插画兜底' : '')
-            : '插画完成：本机矢量插画模式';
+            : '插图未完成，保留已检查的教学正文';
           if (story._styleScores && story._styleScores.length) {
             var avg = Math.round(story._styleScores.reduce(function (a, b) { return a + b; }, 0) / story._styleScores.length);
             detail += '，画风一致性 ' + avg + ' 分';
@@ -735,7 +715,10 @@
           reviewMsg += '，文字量提示：第 ' + story._textWarnings.map(function (w) { return w.page; }).join('、') + ' 页';
         }
         emitStage('review', 'done', reviewMsg);
-        emitProgress(100, '完成！');
+        var missing = artifact.pages.filter(function (page) { return !page.image_url; }).length;
+        artifact.delivery_status = missing ? 'partial' : 'ready';
+        artifact.illustration_note = missing && self.config._imageBlock ? self.config._imageBlock.message : '';
+        emitProgress(98, missing ? '正文已生成，' + missing + ' 页插图未完成，正在保存…' : '内容检查完成，正在保存…');
         return artifact;
       });
   };
@@ -845,6 +828,7 @@
     var self = this;
     return ImageClient.generate(config, fullPrompt).then(function (first) {
       if (first.ok) return first;
+      if (first.reason === 'PROVIDER_RESOURCE_UNAVAILABLE') return first;
       console.warn('[绘本智能体] 完整提示词失败，简化重试：', first.reason);
       return sleep(1000).then(function () {
         return ImageClient.generate(self.config, simplifiedPrompt);
@@ -1072,7 +1056,7 @@
 
       if (!useAI) {
         page.image_url = null;
-        emitProgress(percent, 'DARYA 插画：矢量绘制 ' + (index + 1) + '/' + story.pages.length);
+        emitProgress(percent, '未启用插图服务，保留第 ' + (index + 1) + ' 页正文');
         index++;
         return sleep(120).then(drawPage);
       }

@@ -397,6 +397,16 @@ def validate_mutation_reply(value: Any, intent: Mapping[str, Any]) -> Validation
     return validate_effective_mutation(payload, intent)
 
 
+def _visual_mark_only(message: str) -> bool:
+    if not re.search(r"圈|划线|下划线|高亮|突出|强调|标注", message):
+        return False
+    # Mentioning a curve in a preservation clause does not request a redraw.
+    request = re.sub(r"(?:其他|其余|其它)[^。！？,，;；]{0,45}(?:不动|不变|原样)", "", message)
+    return not bool(re.search(
+        r"重画|重新画|合并|并到|换成|改成|改为|(?:画|添加).{0,16}(?:函数|曲线|坐标)|(?:调整|改变).{0,8}坐标", request,
+    ))
+
+
 def validate_requested_board_edit(value: Any, intent: Mapping[str, Any], message: str) -> ValidationResult:
     """Keep an explicit visual edit bound to the named semantic targets."""
     validation = validate_mutation_reply(value, intent)
@@ -407,10 +417,13 @@ def validate_requested_board_edit(value: Any, intent: Mapping[str, Any], message
     for item in intent.get("items") or []:
         if not isinstance(item, Mapping):
             continue
-        label = _compact(str(item.get("label") or "").split("：", 1)[0])
+        full_label = _compact(str(item.get("label") or ""))
+        label = full_label if full_label in text else full_label.split("：", 1)[0]
         if len(label) >= 2 and label in text:
-            mentions.append((text.index(label), str(item.get("id"))))
-    mentions.sort()
+            mentions.append((text.index(label), str(item.get("id")), len(label)))
+    # Prefer the complete quoted label over a shorter node prefix at the same
+    # position (e.g. 29 versus 29 = 1 × 29 → 质数).
+    mentions.sort(key=lambda mention: (mention[0], -mention[2]))
     if value.get("related") is False:
         if mentions and ("黑板" in text or "板书" in text):
             return ValidationResult(False, ("the named item is on the current board; keep related=true",))
@@ -430,7 +443,7 @@ def validate_requested_board_edit(value: Any, intent: Mapping[str, Any], message
         ):
             errors.append(f"learner asked to circle {target}; add annotate type=circle on that item, not underline")
     if re.search(r"(?:突出|高亮|强调).{0,12}箭头|箭头.{0,12}(?:突出|高亮|强调)", text) and len(mentions) >= 2:
-        mentioned = {semantic_id for _, semantic_id in mentions}
+        mentioned = {semantic_id for _, semantic_id, _ in mentions}
         matching = [relation for relation in intent.get("relations") or [] if isinstance(relation, Mapping)
                     and relation.get("from") in mentioned and relation.get("to") in mentioned]
         if matching and not any(
@@ -440,7 +453,10 @@ def validate_requested_board_edit(value: Any, intent: Mapping[str, Any], message
             ) for operation in operations if isinstance(operation, Mapping)
         ):
             errors.append("learner asked to highlight the named arrow; use emphasize_relation on its from/to pair")
-    if ("不要改其他文字" in text or "只圈" in text) and any(
+    strict_visual = _visual_mark_only(message) and bool(re.search(
+        r"圈|划线|下划线|高亮|标注|(?:其他|其余|其它).{0,45}(?:不动|不变|原样)", message,
+    ))
+    if strict_visual and any(
         operation.get("op") in {"create", "delete", "arrange"}
         or operation.get("op") == "update" and (
             not isinstance(operation.get("patch"), Mapping)
@@ -482,8 +498,16 @@ BOARD_LEARNER_GUIDANCE = (
 )
 
 
+def _recent_dialogue(recent_history: Sequence[Mapping[str, Any]] | None) -> str:
+    # Board actions can predate a topic change. Resolve "draw that" from the
+    # actual conversation, rather than guessing from the last board title.
+    turns = [{"role": str(row.get("role") or ""), "content": str(row.get("content") or "")[:1400]}
+             for row in list(recent_history or [])[-6:] if isinstance(row, Mapping) and row.get("content")]
+    return json.dumps(turns, ensure_ascii=False)
+
+
 def _intent_prompt(
-    message: str, *, domain_context: str, route_context: str, learner_context: str = ""
+    message: str, *, domain_context: str, route_context: str, learner_context: str = "", recent_history=None
 ) -> str:
     # Built outside the f-string: Python 3.11 forbids a backslash inside an
     # f-string expression, so this cannot be inlined.
@@ -497,7 +521,7 @@ The output is semantic, not visual geometry. Somebody else turns it into chalk: 
 
 Rules:
 0. Write the title, every label and every description in the learner's own language -- what ends up on the board is read by them, not by you. A Chinese request gets Chinese chalk; do not answer with English headings.
-1. Use 5 to 10 stable generic IDs in numeric order: si-1, si-2, etc. IDs must never contain topic words.
+1. Use 3 to 5 items when a figure is needed, otherwise 5 to 10. Use stable generic IDs in numeric order: si-1, si-2, etc. IDs must never contain topic words.
 2. Make the key distinction understandable spatially. Include every semantic role the user asks to distinguish, including boundaries, paths, state changes, and contrasts.
 3. Keep labels short (that is what gets written large) and descriptions to one sentence (that is the smaller line underneath).
 4. Use relations and emphasis to expose causality or data flow. Avoid decoration.
@@ -509,18 +533,21 @@ Declarative figures — use these instead of describing a shape in words. A figu
 {{"kind":"triangle","sides":[3,4,5],"mode":"exact"}}       // SSS, solved by the law of cosines
 {{"kind":"isosceles","sides":[5,5,6]}}
 {{"kind":"square","side":4}} {{"kind":"circle","r":200}}
+{{"kind":"function_plot","curves":[{{"expression":"sin(x)"}},{{"expression":"cos(x)"}}],"x_range":[-6.28,6.28],"y_range":[-3,3]}}
+For comparing function graphs, attach ONE function_plot containing ALL requested curves to ONE item, rather than one small plot per function. Other items contain only concise teaching text. Separate plots are appropriate only when the learner explicitly requests them. The compiler evaluates expressions and draws axes and curves; text-only descriptions do not fulfill a graph request. Use numeric increasing ranges, 1-4 curves, variable x, constants pi/e, arithmetic + - * / ** and sin/cos/tan/sqrt/log/log10/exp/abs/asin/acos/atan. Keep a graph scene to 3-5 concise items so the graph has room. Never invent sampled points.
 {{"kind":"character_sitting_typing","size":520}}   // 一个人坐在键盘前打字，只画线稿
 `mode:"exact"` draws at true proportions, so the right angle really is 90 degrees and every written side length is the length drawn -- use it whenever the learner needs to see *why* a property holds. `mode:"schematic"` keeps the true numbers on the labels but relaxes the drawing so a very flat shape is still readable, and the board says "not to scale" itself. Vertex letters, side lengths, the right-angle mark and equal-side ticks are all placed automatically: never add items for them.
 
 A character is an illustration, not a measurement: it carries no numbers and nothing about it has to be read precisely. Use it only when *who is doing the thing* is itself part of what the learner is confused about -- an agent trying a move, a person following a procedure. Never add it as decoration, never put one on a board that already shows one, and never use it where a real figure (a triangle, an axis) is what actually teaches the point.
 
 Current learner request: {json.dumps(message, ensure_ascii=False)}
+Recent conversation (use its latest subject to resolve pronouns; it takes priority over stale route/domain context): {_recent_dialogue(recent_history)}
 Current domain context: {json.dumps(domain_context, ensure_ascii=False)}
 Active Route context: {json.dumps(route_context, ensure_ascii=False)}
 {who}"""
 
 
-def _mutation_prompt(message: str, current: Mapping[str, Any]) -> str:
+def _mutation_prompt(message: str, current: Mapping[str, Any], *, recent_history=None) -> str:
     return f"""You are deciding what DARYA's board should do next. The board currently shows the scene below, and the learner has just said something. Decide *first* whether they are still talking about this same scene, and only then what to change. Output one JSON object only, never markdown.
 
 Current intent:
@@ -528,6 +555,10 @@ Current intent:
 
 Learner follow-up:
 {json.dumps(message, ensure_ascii=False)}
+
+Recent conversation, oldest to newest:
+{_recent_dialogue(recent_history)}
+Resolve "draw it", "画出来" and other references from the latest conversation subject. If that subject changed since this board, set related=false and create a new scene. A request for a new diagram or function curves must not be fulfilled by marking old text cards. A plot's changed expressions/ranges also require a new scene, since text mutations cannot change its geometry.
 
 Output:
 {{"related":true,"baseRevision":"{current.get('revision')}","operations":[
@@ -624,10 +655,20 @@ async def create_or_mutate_demonstration(
     previous = latest_demonstration(recent_history)
     relationship: dict[str, Any] | None = None
     if previous is not None:
+        current_items = previous.get("current_intent", {}).get("items", [])
+        has_figure = any(isinstance(item.get("figure"), Mapping) for item in current_items if isinstance(item, Mapping))
+        mark_only = _visual_mark_only(message)
+        # SceneMutation can change text and marks, but cannot replace a figure's
+        # equations/measurements/layout. Re-plan geometric requests instead of
+        # acknowledging them while silently keeping the old strokes.
+        if has_figure and not mark_only:
+            relationship = {"relationship": "START_NEW", "confidence": 1.0, "evidence_span": message[:160]}
+            previous = None
+    if previous is not None:
         current = deepcopy(dict(previous["current_intent"]))
         reply = await _model_json(
             llm,
-            _mutation_prompt(message, current),
+            _mutation_prompt(message, current, recent_history=recent_history),
             validator=lambda value: validate_requested_board_edit(value, current, message),
             on_token=on_token,
         )
@@ -674,6 +715,7 @@ async def create_or_mutate_demonstration(
                 domain_context=domain_context,
                 route_context=route_context,
                 learner_context=learner_context,
+                recent_history=recent_history,
             ),
             validator=validate_intent,
             on_token=on_token,

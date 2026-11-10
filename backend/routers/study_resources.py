@@ -24,7 +24,7 @@ from services.flashcard_service import (
     FlashcardError, due_cards, generate_flashcard_deck, review_card,
 )
 from services.mistake_book_service import MistakeBookError, generate_mistake_book
-from services.picture_book_service import PictureBookError, save_picture_book
+from services.picture_book_service import PictureBookError, save_picture_book, review_picture_book_storyboard
 from services.skill_library import provenance_projection
 from utils.auth import get_current_user_id
 
@@ -41,6 +41,9 @@ def _artifact_payload(item: GeneratedItem) -> dict:
         "kind": metadata.get("kind"),
         "audio_url": metadata.get("audio_url"),
         "duration_sec": metadata.get("duration_sec"),
+        "unillustrated_pages": metadata.get("unillustrated_pages"),
+        "status": metadata.get("status"),
+        "book": json.loads(item.content) if item.type == "study_picture_book" and item.content else None,
         "generation_provenance": metadata.get("generation_provenance"),
         "created_at": item.created_at.isoformat() if item.created_at else None,
     }
@@ -73,6 +76,26 @@ class PictureBookRequest(BaseModel):
 
     book: dict = Field(default_factory=dict)
     thread_id: str = Field(default="", max_length=100)
+
+
+class PictureBookReviewRequest(BaseModel):
+    story: dict
+    topic: str = Field(min_length=1, max_length=1000)
+    difficulty: str = Field(default="middle", max_length=30)
+
+
+@router.post("/picture-books/review")
+async def review_picture_book(
+    req: PictureBookReviewRequest,
+    current_user_id: int = Depends(get_current_user_id),
+):
+    try:
+        result = await review_picture_book_storyboard(
+            story=req.story, topic=req.topic, difficulty=req.difficulty,
+        )
+    except PictureBookError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"success": True, "data": result}
 
 
 @router.get("/today")

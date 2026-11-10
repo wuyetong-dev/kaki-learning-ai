@@ -159,6 +159,109 @@ def wrap_text(text: str, size: float, max_width: float, max_lines: int) -> str:
     return "\n".join(lines[:max_lines])
 
 
+_UNIT_BREAKS = set("+-=×÷*<>~|()（）[]【】,;:!?、。")
+_UNIT_KEEPS = set("/.%")
+
+
+def _label_units(paragraph: str) -> list[str]:
+    """Split a label into units a line break must not cut in half.
+
+    ``3/12`` has to stay one unit: broken per character it becomes ``3/1`` on
+    one line and a lone ``2`` on the next, and the student reads two different
+    numbers. Numbers, fractions and ASCII words therefore stay whole; CJK still
+    breaks per character (2026-10-31 实测「你的做法：3/12 + 4/12」被断成「3/1」+「2」).
+    """
+    units: list[str] = []
+    buffer = ""
+    for ch in paragraph:
+        if _is_wide(ch):
+            if buffer:
+                units.append(buffer)
+                buffer = ""
+            units.append(ch)
+        elif ch.isspace() or ch in _UNIT_BREAKS:
+            if buffer:
+                units.append(buffer)
+                buffer = ""
+            units.append(ch)
+        elif ch in _UNIT_KEEPS or ch.isalnum():
+            buffer += ch
+        else:
+            if buffer:
+                units.append(buffer)
+                buffer = ""
+            units.append(ch)
+    if buffer:
+        units.append(buffer)
+    return units
+
+
+def _wrap_by_units(raw: str, size: float, max_width: float, max_lines: int) -> list[str]:
+    """Greedy wrap that only breaks between units. Trailing spaces are dropped
+    instead of carried to the next line, so no line starts with a blank."""
+    lines: list[str] = []
+    for paragraph in raw.split("\n"):
+        current, width, pending = "", 0.0, ""
+        for unit in _label_units(paragraph):
+            if unit.isspace():
+                pending += unit
+                continue
+            unit_width = sum(size if _is_wide(c) else size * 0.55 for c in unit)
+            gap = sum(size if _is_wide(c) else size * 0.55 for c in pending)
+            if current and width + gap + unit_width > max_width:
+                lines.append(current)
+                current, width, pending = "", 0.0, ""
+                if len(lines) >= max_lines:
+                    break
+            if unit_width > max_width and not current:
+                # 单个单位比整栏还宽（长公式、长英文串）：只能按字符切，
+                # 否则它会直接压到隔壁栏上。
+                for ch in unit:
+                    step = size if _is_wide(ch) else size * 0.55
+                    if width + step > max_width and current:
+                        lines.append(current)
+                        current, width = "", 0.0
+                        if len(lines) >= max_lines:
+                            break
+                    current += ch
+                    width += step
+                pending = ""
+                continue
+            current += pending + unit
+            width += gap + unit_width
+            pending = ""
+        if len(lines) >= max_lines:
+            break
+        if current:
+            lines.append(current)
+    return lines[:max_lines]
+
+
+def wrap_label(text: str, size: float, max_width: float, max_lines: int) -> str:
+    """Wrap a card label without splitting numbers or fractions.
+
+    Falls back to the plain character wrap whenever unit wrapping would keep
+    fewer characters -- a label may never end up *shorter* just to look nicer.
+    """
+    raw = str(text or "")
+    flat = len(raw.replace("\n", "").replace(" ", ""))
+    if not flat or max_lines <= 0:
+        return wrap_text(raw, size, max_width, max_lines)
+    by_unit = _wrap_by_units(raw, size, max_width, max_lines)
+    kept_unit = sum(len(line.replace(" ", "")) for line in by_unit)
+    plain = wrap_text(raw, size, max_width, max_lines)
+    plain_lines = plain.split("\n")
+    kept_plain = sum(len(line.replace(" ", "").rstrip("…")) for line in plain_lines)
+    if kept_plain > kept_unit:
+        return plain
+    if kept_unit < flat:
+        clipped = _clip_to_clause("\n".join(by_unit))
+        kept_lines = clipped.split("\n")
+        kept_lines[-1] = kept_lines[-1].rstrip("…") + "…"
+        return "\n".join(kept_lines)
+    return "\n".join(by_unit)
+
+
 def _columns_for(items: Sequence[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
     """Group items into the columns they will be laid out in."""
     left = [item for item in items if str(item.get("group") or "") in LEFT_GROUPS]
@@ -202,10 +305,10 @@ def _card_text(
     just as easily as a long description does -- "3² + 4² = 9 + 16" printed
     straight across the next column is the failure this prevents.
     """
-    label = wrap_text(str(item.get("label") or "").strip(), label_size, width, MAX_LABEL_LINES)
+    label = wrap_label(str(item.get("label") or "").strip(), label_size, width, MAX_LABEL_LINES)
     description = str(item.get("description") or "").strip()
     cap = _line_cap(item, desc_lines)
-    desc = wrap_text(description, desc_size, width, cap) if (description and cap) else ""
+    desc = wrap_label(description, desc_size, width, cap) if (description and cap) else ""
     return label, desc
 
 
@@ -244,8 +347,8 @@ def _truncates(
         description = str(item.get("description") or "").strip()
         if not description or len(description) > DESC_CHAR_BUDGET:
             continue
-        full = wrap_text(description, desc_size, width, 99)
-        got = wrap_text(description, desc_size, width, desc_lines)
+        full = wrap_label(description, desc_size, width, 99)
+        got = wrap_label(description, desc_size, width, desc_lines)
         if len(got.replace("\n", "").rstrip("…")) < len(full.replace("\n", "")):
             return True
     return False
@@ -587,7 +690,7 @@ def _draw_figure_item(
             "w": caption_width,
             "h": DESC_SIZE * 1.34 * 3,
         }
-        captioned = wrap_text(caption, DESC_SIZE, caption_width, 3)
+        captioned = wrap_label(caption, DESC_SIZE, caption_width, 3)
         board.add(
             {
                 "id": f"bb-{item_id}-desc",
@@ -844,22 +947,24 @@ def _compile_at(intent: Mapping[str, Any] | None, size: Mapping[str, float]) -> 
         # is drawn on the left and the words are written beside it, the way a
         # person fills a board, rather than stacking two full-width bands.
         item = figure_items[0]
+        is_plot = item["figure"].get("kind") == "function_plot"
         card = _draw_figure_item(
             board,
             item,
             top=top,
-            size=_figure_size(board, top=top, columns=2, budget=board.size["h"] - top - MARGIN_BOTTOM),
+            size=min(740.0, board.size["w"] * .47) if is_plot else _figure_size(board, top=top, columns=2, budget=board.size["h"] - top - MARGIN_BOTTOM),
         )
         if card:
             boxes[str(item.get("id"))] = card
-            _place_text(
-                board,
-                text_items,
-                boxes,
-                top=top,
-                left=card["x"] + card["w"] + 110,
-                right=board.size["w"] - MARGIN_X,
-            )
+            if is_plot:
+                # Curves need most of the teaching surface. Keep comparison
+                # notes in one readable column instead of shrinking the graph
+                # to make room for several narrow prose columns.
+                left = card["x"] + card["w"] + 75
+                right = board.size["w"] - MARGIN_X
+                boxes.update(_fill_columns(board, [text_items], top=top, left=left, right=right, widths=[right-left]))
+            else:
+                _place_text(board, text_items, boxes, top=top, left=card["x"] + card["w"] + 110, right=board.size["w"] - MARGIN_X)
             placed_side_by_side = True
         else:
             figure_items = []
@@ -903,12 +1008,18 @@ def _compile_at(intent: Mapping[str, Any] | None, size: Mapping[str, float]) -> 
         style = str(annotation.get("type") or "circle")
         if style not in {"circle", "underline", "highlight"}:
             style = "highlight" if style == "callout" else "circle"
+        # 下划线要跟着**这句话**的长度走，不是跟着整张卡片的宽度走。
+        # 卡片是「标签 + 说明」，宽度由较长的说明决定；照卡宽画线，线会比标题长出一大截，
+        # 看上去像误画的横线。2026-10-30 实测：「只加份数：7/10」下面那条线是它字宽的两倍多。
+        label_element = board.elements.get(f"bb-{str(annotation.get('targetId') or '')}-label")
+        label_box = board.layout_one(label_element)["bbox"] if label_element is not None else None
         board.add(
             {
                 "id": f"bb-ann-{index}",
                 "type": "annotate",
                 "style": style,
                 "box": dict(box),
+                "labelBox": dict(label_box) if label_box else None,
                 "color": CHALK["pink"],
                 "width": 3.8,
                 "size": DESC_SIZE,
@@ -917,7 +1028,7 @@ def _compile_at(intent: Mapping[str, Any] | None, size: Mapping[str, float]) -> 
         )
         text = str(annotation.get("text") or "").strip()
         if text:
-            wrapped = wrap_text(text, NOTE_SIZE, min(560.0, max(160.0, box["w"])), MAX_NOTE_LINES)
+            wrapped = wrap_label(text, NOTE_SIZE, min(560.0, max(160.0, box["w"])), MAX_NOTE_LINES)
             height = G.estimate_text_size(wrapped, NOTE_SIZE)["h"]
             width = max(G.estimate_text_size(line, NOTE_SIZE)["w"] for line in wrapped.split("\n"))
             existing = _text_boxes(board)

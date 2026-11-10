@@ -38,6 +38,7 @@ export function InteractiveQuestionRenderer({
   const [state, setState] = useState<InteractiveAttemptState | null>(null);
   const [currentIndex, setCurrentIndex] = useState(interactiveIndexes[0] || 0);
   const [selected, setSelected] = useState<number | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [response, setResponse] = useState<InteractiveAttemptResponse | null>(null);
   const [hint, setHint] = useState('');
@@ -89,7 +90,7 @@ export function InteractiveQuestionRenderer({
   }, [artifact.artifact_id, artifact.version_id, effectiveThread]);
 
   useEffect(() => {
-    setResponse(null); setSelected(null); setHint(''); setSolution('');
+    setResponse(null); setSelected(null); setRetrying(false); setHint(''); setSolution('');
     submissionIdentityRef.current = null;
   }, [currentIndex]);
 
@@ -140,6 +141,7 @@ export function InteractiveQuestionRenderer({
         idempotency_key: submissionIdentityRef.current.idempotencyKey,
       });
       setResponse(result);
+      setRetrying(false);
       submissionIdentityRef.current = null;
       await restore();
       if (artifact.graph_id && artifact.graph_node_id) {
@@ -208,6 +210,8 @@ export function InteractiveQuestionRenderer({
   const totalPosition = Math.max(1, interactiveIndexes.indexOf(currentIndex) + 1);
   const semanticProgress = response?.progress || state?.progress;
   const savedThisQuestion = Boolean(response || latestAttempt);
+  const showingSavedAnswer = savedThisQuestion && !retrying;
+  const visibleSelection = selected ?? (showingSavedAnswer && latestAttempt ? Number(latestAttempt.selected_answer) : null);
   const allInteractiveAttempted = Boolean(semanticProgress?.all_interactive_items_attempted);
   const lessonViewingCompleted = Boolean(semanticProgress?.lesson_viewing_completed);
   return <section className={styles.renderer} data-testid="interactive-question-renderer" data-product={product}>
@@ -230,10 +234,10 @@ export function InteractiveQuestionRenderer({
           key={index}
           type="button"
           role="radio"
-          aria-checked={selected === index}
-          data-selected={selected === index}
-          data-result={resultCorrect !== undefined && selected === index ? (resultCorrect ? 'correct' : 'wrong') : undefined}
-          disabled={submitting || Boolean(response)}
+          aria-checked={visibleSelection === index}
+          data-selected={visibleSelection === index}
+          data-result={showingSavedAnswer && resultCorrect !== undefined && visibleSelection === index ? (resultCorrect ? 'correct' : 'wrong') : undefined}
+          disabled={submitting || showingSavedAnswer}
           onClick={() => { setSelected(index); setError(''); submissionIdentityRef.current = null; }}
         ><span>{String.fromCharCode(65 + index)}</span>{option}</button>)}
       </div>
@@ -249,9 +253,9 @@ export function InteractiveQuestionRenderer({
       {solution && <div className={styles.solution}><strong>完整解析</strong><p>{solution}</p></div>}
 
       <div className={styles.actions}>
-        {!response && <button type="button" onClick={() => void requestHint()}><HelpCircle size={16} />给我一点提示</button>}
-        {!response && <button className={styles.submit} type="button" disabled={submitting} onClick={() => void submit()}>{submitting ? <LoaderCircle className={styles.spin} /> : null}{submitting ? '提交中…' : '提交答案'}</button>}
-        {(response || latestAttempt) && <button type="button" onClick={() => { setResponse(null); setSelected(null); setSolution(''); }}><RotateCcw size={16} />再试一次</button>}
+        {!showingSavedAnswer && <button type="button" onClick={() => void requestHint()}><HelpCircle size={16} />给我一点提示</button>}
+        {!showingSavedAnswer && <button className={styles.submit} type="button" disabled={submitting} onClick={() => void submit()}>{submitting ? <LoaderCircle className={styles.spin} /> : null}{submitting ? '提交中…' : '提交答案'}</button>}
+        {showingSavedAnswer && <button type="button" onClick={() => { setResponse(null); setSelected(null); setRetrying(true); setSolution(''); }}><RotateCcw size={16} />再试一次</button>}
         {(response || latestAttempt) && <button type="button" onClick={() => void revealSolution()}>查看完整解析</button>}
         {onAskAi && <button type="button" onClick={askCurrentQuestion}><MessageCircle size={16} />问 {assistantName}</button>}
       </div>
@@ -262,7 +266,7 @@ export function InteractiveQuestionRenderer({
       try { setAssessmentResult(await artifactApi.replanTieredAssessment(artifact.artifact_id, { artifact_version_id: artifact.version_id, item_identity: latestAttempt.item_identity })); notifyDaryaLearningRouteUpdated(effectiveThread, 'assessment'); setReplanError(''); }
       catch { setReplanError('下一资源仍未更新，请稍后重试。'); }
     }}>重新安排下一步</button>}</div>}
-    {evaluation && <aside className={styles.evaluation}>
+    {evaluation && !isTieredAssessment && <aside className={styles.evaluation}>
       <strong>这次作答告诉我什么</strong>
       {evaluation.node_assessments.slice(0, 1).map(node => <div key={node.node_id}>
         <p>已经达标的学习目标：{node.objective_coverage.filter(item => item.achieved).length} 个</p>

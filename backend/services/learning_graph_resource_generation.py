@@ -342,6 +342,13 @@ async def dispatch_registered_resource_agent(**kwargs: Any) -> dict[str, Any]:
     plan: GraphResourcePlan = kwargs["plan"]
     agent_key = kwargs["agent_key"]
     spec = dict(plan.generation_spec or {})
+    if agent_key == "code" and spec.get("decision") == "GOAL_FUNCTION_LAB":
+        from services.goal_code_lab import generate_goal_code_lab, lab_output
+        topic = str(spec.get("topic") or node.learning_goal or node.title)
+        lab = await generate_goal_code_lab(user_id=int(kwargs["user_id"]), request=topic,
+                                          instruction=str(spec.get("instruction") or ""))
+        return lab_output(lab, topic=topic, node_ref=str(node.external_id),
+                          source_ref=str(spec.get("source_ref") or "conversation:current-request"))
     if agent_key == "code" and str(spec.get("decision") or "") == "ADVANCE_TRANSFER_CHALLENGE":
         starter = (
             "def make_counter(start=0):\n"

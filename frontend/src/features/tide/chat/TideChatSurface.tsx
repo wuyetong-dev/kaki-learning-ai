@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useAuthStore } from '../../../stores/authStore';
 import { DaryaAnnouncements } from '../../../components/DaryaAnnouncements';
 import { getNormalizedLearnerState } from '../../../api/learnerState';
-import { getData } from '../../../api/client';
+import { getData, httpErrorMessage } from '../../../api/client';
+import { reviewPictureBook } from '../../../api/study';
 import { VoiceCallPanel } from './VoiceCallPanel';
 import { BoardSideScreen } from './BoardSideScreen';
 import { activeBlackboard } from './activeBlackboard';
@@ -206,6 +207,8 @@ interface TideChatSurfaceProps {
 }
 
 const actionKindCopy = {
+  AUDIO_LESSON: '音频课',
+  FLASHCARDS: '记忆卡',
   HANDOUT: '讲义',
   PRACTICAL_GUIDE: '实操',
   ASSESSMENT: '测试',
@@ -652,6 +655,8 @@ export function TideChatSurface({ onVoiceCallChange, workbenchOpen, onToggleWork
   const [storybookNotice, setStorybookNotice] = useState<string | null>(null);
   // 绘本组件按「生成完成」派发事件，但产物只有落进正式产物权威才算真的存在。
   const storybookAssetPathRef = useRef('/api/darya/storybook/asset');
+  const storybookSaveRef = useRef<((artifact: unknown) => Promise<unknown>) | null>(null);
+  const storybookOriginThreadRef = useRef<string | null>(null);
 
   // DARYA 的手 · 视觉绘本组件（Shadow DOM；模型凭证留在服务端，浏览器只走同源代理）
   const openStorybook = useCallback(async () => {
@@ -672,9 +677,14 @@ export function TideChatSurface({ onVoiceCallChange, workbenchOpen, onToggleWork
         return;
       }
 
-      let el = document.querySelector('darya-storybook') as (HTMLElement & { open?: () => void }) | null;
+      type StorybookElement = HTMLElement & {
+        open?: () => void;
+        reviewStoryboard?: typeof reviewPictureBook;
+        acceptArtifact?: (artifact: unknown) => Promise<unknown>;
+      };
+      let el = document.querySelector('darya-storybook') as StorybookElement | null;
       if (!el) {
-        el = document.createElement('darya-storybook') as HTMLElement & { open?: () => void };
+        el = document.createElement('darya-storybook') as StorybookElement;
         el.setAttribute('mode', 'link');
         // 宿主已有自己的入口，隐藏组件自带入口，避免页面上多出一个悬浮按钮
         el.setAttribute('entry-hidden', '');
@@ -689,6 +699,12 @@ export function TideChatSurface({ onVoiceCallChange, workbenchOpen, onToggleWork
       el.setAttribute('data-image-url', config.imagePath || '');
       el.setAttribute('proxy-base', `${config.assetPath || '/api/darya/storybook/asset'}?url=`);
       el.setAttribute('data-auth-token', authToken || '');
+      storybookOriginThreadRef.current = useTideStore.getState().currentThreadId;
+      el.reviewStoryboard = reviewPictureBook;
+      el.acceptArtifact = async (artifact) => {
+        if (!storybookSaveRef.current) throw new Error('保存通道尚未准备好，请重试。');
+        return storybookSaveRef.current(artifact);
+      };
 
       if (typeof el.open !== 'function') {
         setStorybookState('failed');
@@ -718,39 +734,45 @@ export function TideChatSurface({ onVoiceCallChange, workbenchOpen, onToggleWork
   const currentThreadIdRef = useRef<string | null>(currentThreadId);
   currentThreadIdRef.current = currentThreadId;
 
-  const saveStorybookBook = useCallback(async () => {
-    const artifact = storybookBookRef.current;
+  const saveStorybookBook = useCallback(async (artifact: unknown = storybookBookRef.current) => {
     if (!artifact) return;
+    storybookBookRef.current = artifact;
     setStorybookState('ready');
     setStorybookNotice('绘本已生成，正在保存到「我的资料」…');
     try {
       const outcome = await persistGeneratedPictureBook({
         artifact,
         assetPath: storybookAssetPathRef.current,
-        threadId: currentThreadIdRef.current,
+        threadId: storybookOriginThreadRef.current || currentThreadIdRef.current,
       });
       setStorybookState('saved');
       setStorybookNotice(
-        outcome.remoteImages
+        outcome.unillustratedPages
+          ? `《${outcome.title}》正文已检查并保存到「我的资料」（${outcome.pageCount} 页）；${outcome.unillustratedPages} 页插图未完成，可以先读正文。`
+          : outcome.illustrationsIncomplete
+          ? `《${outcome.title}》正文已检查并保存到「我的资料」；封面插图未完成，可以先读正文。`
+          : outcome.remoteImages
           ? `《${outcome.title}》已保存到「我的资料」（${outcome.pageCount} 页）。其中 ${outcome.remoteImages} 张插图只能保留原图链接，原图失效时会显示不出来。`
           : `《${outcome.title}》已保存到「我的资料」（${outcome.pageCount} 页），关掉绘本也能找回来。`,
       );
+      storybookBookRef.current = outcome.readerArtifact;
+      return outcome.readerArtifact;
     } catch (reason) {
       setStorybookState('save-failed');
       setStorybookNotice(
-        reason instanceof Error && reason.message
-          ? `绘本已经生成，但没能保存：${reason.message}`
-          : '绘本已经生成，但没能保存到「我的资料」。',
+        `绘本尚未完成保存：${httpErrorMessage(reason, '请重试。')}`,
       );
+      throw reason;
     }
   }, []);
+  storybookSaveRef.current = saveStorybookBook;
 
   useEffect(() => {
     const onGenerated = (event: Event) => {
-      const detail = (event as CustomEvent<{ artifact?: unknown }>).detail || {};
+      const detail = (event as CustomEvent<{ artifact?: unknown; persisted?: boolean }>).detail || {};
       if (!detail.artifact) return;
       storybookBookRef.current = detail.artifact;
-      void saveStorybookBook();
+      if (!detail.persisted) void saveStorybookBook().catch(() => undefined);
     };
     document.addEventListener('darya-pb:generated', onGenerated);
     return () => document.removeEventListener('darya-pb:generated', onGenerated);
@@ -1330,7 +1352,7 @@ export function TideChatSurface({ onVoiceCallChange, workbenchOpen, onToggleWork
                 <button type="button" onClick={() => void openStorybook()}>重试</button>
               )}
               {storybookState === 'save-failed' && (
-                <button type="button" onClick={() => void saveStorybookBook()}>重新保存</button>
+                <button type="button" onClick={() => void saveStorybookBook().catch(() => undefined)}>重新保存</button>
               )}
             </p>
           )}

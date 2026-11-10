@@ -190,12 +190,20 @@ class Board:
                     # LABEL_TO_DESC_GAP(8px)，于是线横穿说明的第一行。
                     # 2026-09-22 实测：si-7 的线在 y=1073.1，说明从 y=1063.2 开始。
                     anchor = target_box if style == "underline" and target_box else tb
+                    # 高亮带的锚点必须落在卡片**第一行（标签）**上。以前取的是整块
+                    # 高度的 55%，而卡片是「标签 + 说明」两段，55% 正好落在说明的
+                    # 第一行 —— 30px 宽的半透明粉带压过去，字就被糊掉。
+                    # 2026-10-30 实测：si-5 的高亮带盖住了「3 份加 2 份是 5 份…」。
                     offset = (
                         anchor["y"] + anchor["h"] + 4
                         if style == "underline"
-                        else tb["y"] + tb["h"] * 0.55
+                        else tb["y"] + min(tb["h"] / 4.0, 26.0)
                     )
-                    render["points"] = [[tb["x"], offset], [tb["x"] + tb["w"], offset]]
+                    # 笔画的**长度**跟标签走（没有标签盒时才退回整张卡）。下划线、高亮带
+                    # 都是用来标这句话的，比这句话长出一截就成了误画的横线。
+                    span = el.get("labelBox") if style in ("underline", "highlight") else None
+                    span = span or tb
+                    render["points"] = [[span["x"], offset], [span["x"] + span["w"], offset]]
                 bbox = tb
         return {"render": render, "bbox": bbox}
 

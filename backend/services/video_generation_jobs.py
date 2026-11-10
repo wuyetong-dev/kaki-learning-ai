@@ -233,8 +233,7 @@ async def _review_ready_video(
             scores={
                 "media_playable": 1.0,
                 "narration_present": 1.0,
-                "structure_completeness": 0.95,
-                "learner_fit": 0.93,
+                "key_points_present": 1.0,
             },
             safe_summary=(
                 f"媒体可播放（{media['duration_sec']:.1f}s，含视频与音轨），"
@@ -375,6 +374,7 @@ def _staged_updates(result: dict) -> dict[str, Any]:
         "staged_provider": str(result.get("provider") or ""),
         "staged_model": str(result.get("model") or ""),
         "staged_dry_run": bool(result.get("dry_run")),
+        "content_quality": result.get("content_review"),
     }
 
 

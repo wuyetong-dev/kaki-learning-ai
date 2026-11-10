@@ -23,6 +23,7 @@ EPISTEMIC_STATUSES = {"OBSERVED", "CONFIRMED", "INFERRED"}
 NODE_KINDS = {"UNDERSTAND", "RESEARCH", "ANALYZE", "CREATE", "DELIVER", "PRACTICE", "FOLLOW_UP"}
 PLANNER_STATES = {"PLANNED", "BLOCKED"}
 CAPABILITIES = {
+    "AUDIO_LESSON", "FLASHCARDS",
     "NONE", "WEB_SEARCH", "ANALYZE", "RESPONSE", "HANDOUT", "PRACTICAL_GUIDE",
     "ASSESSMENT", "CODE_LAB", "PRESENTATION", "MINDMAP", "VIDEO", "STORYBOOK",
     "DEMONSTRATE", "FOLLOW_UP",
@@ -30,6 +31,7 @@ CAPABILITIES = {
 LOW_RISK_PROACTIVE_CAPABILITIES = {"HANDOUT", "PRACTICAL_GUIDE"}
 PLANNER_TIMEOUT_SECONDS = 35.0
 ARTIFACT_CAPABILITIES = {
+    "AUDIO_LESSON", "FLASHCARDS",
     "HANDOUT", "PRACTICAL_GUIDE", "ASSESSMENT", "CODE_LAB", "PRESENTATION",
     "MINDMAP", "VIDEO", "STORYBOOK", "DEMONSTRATE",
 }
@@ -253,6 +255,8 @@ class CapabilityContract:
 def capability_registry() -> dict[str, CapabilityContract]:
     """Queryable execution contracts; availability is not an execution claim."""
     rows = (
+        CapabilityContract("AUDIO_LESSON", "playable audio lesson", ("topic or owned source",), ("conversation",), "audio_lesson_service", "GeneratedItemVersion", "GeneratedItem", "explicit generation error"),
+        CapabilityContract("FLASHCARDS", "reviewable flashcard deck", ("topic or owned source",), ("conversation",), "flashcard_service", "GeneratedItemVersion", "GeneratedItem", "explicit generation error"),
         CapabilityContract("WEB_SEARCH", "reviewed evidence bundle", ("research query",), ("world model", "work brief"), "tide_search_evidence", "EvidenceBundle", "assistant metadata", "calibrated unverified answer"),
         CapabilityContract("HANDOUT", "reviewed canonical handout", ("work brief",), ("account context", "conversation"), "conversation_capability_actions", "GeneratedItemVersion", "GeneratedItem", "complete first draft"),
         CapabilityContract("PRACTICAL_GUIDE", "reviewed practical guide", ("work brief",), ("account context", "conversation"), "conversation_capability_actions", "GeneratedItemVersion", "GeneratedItem", "complete first draft"),
@@ -479,7 +483,7 @@ def _prompt(
  "excluded_account_context":[""],
  "memories_to_keep":[{{"kind":"FACT|PREFERENCE|LESSON|FUTURE_POLICY","topic":"简短可读的类目","content":"这件事本身","evidence_span":"用户本轮原话里的逐字片段"}}],
  "interaction":{{"mode":"EXECUTE|ORIENT|EXPLAIN|CLARIFY","sidecar":false,"sidecar_type":null,"sidecar_title":null,"urgency":"normal|high","risk_level":"NONE|CAUTION|HIGH","risk":"","reason":""}},
- "recommended_capability":"NONE|HANDOUT|PRACTICAL_GUIDE|ASSESSMENT|CODE_LAB|PRESENTATION|MINDMAP|VIDEO|STORYBOOK|DEMONSTRATE"
+ "recommended_capability":"NONE|HANDOUT|PRACTICAL_GUIDE|ASSESSMENT|CODE_LAB|PRESENTATION|MINDMAP|VIDEO|STORYBOOK|DEMONSTRATE|AUDIO_LESSON|FLASHCARDS"
 }}
 
 账号候选世界模型（需按本轮任务选择，不等于已经采用）：{json.dumps(public_world, ensure_ascii=False)}

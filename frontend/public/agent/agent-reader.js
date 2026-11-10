@@ -495,10 +495,10 @@
       var a = page.data;
       var art = a.cover_image
         ? '<img src="' + a.cover_image + '" alt="封面">'
-        : PB.generateFallbackSVG({ title: a.title }, a.subject, a.title);
+        : '<div class="pb-empty">封面插图未完成</div>';
       var aiCount = (a.stats && a.stats.ai_images || 0) + (a.cover_image ? 1 : 0);
       var total = (a.pages ? a.pages.length : 0) + 1;
-      var artLabel = aiCount > 0 ? 'AI 插画 ' + aiCount + '/' + total : '矢量插画';
+      var artLabel = aiCount > 0 ? '插图 ' + aiCount + '/' + total : '正文已保存 · 插图未完成';
       return '<div class="pb-cover">' +
         '<div class="pb-art">' + art + '</div>' +
         '<span class="pb-badge">' + (a.grade_text || '') + ' · 教学绘本</span>' +
@@ -514,7 +514,7 @@
       var colors = (PB.CATEGORY_COLORS && PB.CATEGORY_COLORS[this.artifact.subject]) || PB.CATEGORY_COLORS.general;
       var img = d.image_url
         ? '<img src="' + d.image_url + '" alt="' + d.title + '">'
-        : PB.generateFallbackSVG(d, this.artifact.subject, d.title);
+        : '<div class="pb-empty">本页插图未完成</div>';
 
       // 画幅节奏：引入/迁移 = 满版出血页；探究/讲解 = 留白呼吸页（《野兽国》式节拍）
       var framed = d.stage === 'explore' || d.stage === 'explain';
@@ -549,7 +549,7 @@
         quizHTML = '<div class="pb-quiz-head">🧩 学一学 · 测一测（' + a.quiz.length + ' 题）</div>' +
           a.quiz.map((q, qi) =>
             '<div class="pb-quiz-item" data-qi="' + qi + '">' +
-            '<div class="pb-q-title">' + (qi + 1) + '. ' + q.question + '<span class="pb-bloom">' + q.bloom + '</span></div>' +
+            '<div class="pb-q-title">' + (qi + 1) + '. ' + q.question + (q.bloom ? '<span class="pb-bloom">' + q.bloom + '</span>' : '') + '</div>' +
             '<div class="pb-opts">' + q.options.map((opt, oi) =>
               '<button class="pb-opt" data-qi="' + qi + '" data-oi="' + oi + '">' + 'ABCD'[oi] + '. ' + opt + '</button>').join('') +
             '</div><div class="pb-explain" hidden></div></div>').join('');

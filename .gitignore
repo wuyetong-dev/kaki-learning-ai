@@ -1,42 +1,141 @@
-# Environment
-.env
-.env.*.local
-.env.bak*
-*.generated.local
-
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
 *.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
 .venv/
 .venv*/
-
-# Node
-node_modules/
-dist/
-dist-ssr/
+venv/
+env/
 
 # Database
 *.db
-*.db-shm
-*.db-wal
-*.sqlite*
+*.sqlite
+*.sqlite3
 
-# Logs / runtime
-*.log
-runtime/
-.tmp/
+# Environment variables
+.env
+.env.local
+.env.*.local
+.env.bak*
+.env.*.bak
 
-# OS / IDE
-.DS_Store
-Thumbs.db
+# IDE
 .vscode/
 .idea/
 *.swp
+*.swo
 
-# Large generated content (not part of the open-source showcase)
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+dist/
+dist-ssr/
+*.local
+
+# Editor directories and files
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Logs
+logs/
+*.log
+
+# Runtime
+runtime/
+
+# Temp files
+tmp/
+temp/
+
+# Critical bytecode backups (required by workspace_agents loader)
+!backend/services/workspace_agents.codex-restored-20260715.pyc
+
+# DARYA runtime — log files and prompt dumps containing learner raw text
+.runtime/
+
+# Tool caches
+.pytest_cache/
+.playwright-cli/
+.trae-cn/
+.playwright-mcp/
+.ruff_cache/
+
+# Local-only env files (machine-specific provider keys stay uncommitted)
+*.generated.local
+
+# Windows compatibility artifact (`nul` is reserved on Windows; redirect artifact)
+nul
+
+# Historical closeout archives — workspace-map classifies these as read-only
+# review evidence, not source. They would inflate .git to multi-GB without
+# adding anything the source tree doesn't already have.
+*.zip
+DARYA-DEPLOY-*.zip
+DARYA-KAKI-DEPLOY-*.zip
+KAKI-Teacher-Edition-*.zip
+*DARYA*REVIEW.zip
+柿子智学_FINAL_SOURCE.zip
+
+# Large binary / review-closeout folders (workspace_map.md classifies
+# these as historical evidence). Initial commit focuses on source code
+# that is buildable and reviewable; raw evidence and demo clips stay
+# in the workspace but not in git.
+FINAL_DEMO_CLIPS/
+FINAL_SUBMISSION_SOURCE_STAGING/
+FINAL_SUBMISSION_OFFICIAL_TEMPLATES/
+FINAL_SUBMISSION_TEST_DATA/
+ART_FOUNDRY_OUTPUT/
+KAKI-Teacher-Edition-20260907-*/
+evidence/
+
+# Per-review closeout folders — workspace_map classifies these as
+# "Review/closeout evidence; do not edit the product from these folders".
+DARYA-*-REVIEW/
+DARYA-*-REVIEW.zip
+DARYA-DEPLOY-*/
+DARYA-KAKI-DEPLOY-*/
+
+# Generated user-content data (videos, audio, generated artifacts)
 backend/data/generated_videos/
 backend/data/generated_audio/
 backend/data/static/
 backend/data/user_uploads/
-frontend/public/ai-workspace/audio/
+
+# Audio/video
+*.wav
+*.mp4
+*.webm
+*.mov
+
+# 构建产物
+dist/
+node_modules/
+.vite/
+tsconfig.tsbuildinfo
+playwright-report/
+test-results/

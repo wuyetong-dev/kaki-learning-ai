@@ -19,7 +19,7 @@ from .media_pipeline import (
     synthesize_speech,
 )
 from .script_service import (
-    ScriptGenerationError, TeachingScript, build_local_teaching_script, generate_teaching_script,
+    ScriptGenerationError, TeachingScript, generate_teaching_script,
 )
 from .settings import CloudVideoSettings
 
@@ -49,8 +49,10 @@ class CloudVideoService:
             return await generate_teaching_script(
                 request, llm, model_identifier=self.settings.script_model,
             )
-        except Exception:
-            return build_local_teaching_script(request)
+        except ScriptGenerationError as exc:
+            raise CloudVideoServiceError(str(exc)) from exc
+        except Exception as exc:
+            raise CloudVideoServiceError("教学讲稿生成失败，请从原视频重试。") from exc
         finally:
             if llm is not None:
                 try:
@@ -110,8 +112,8 @@ class CloudVideoService:
             full_audio = workdir / "full.mp3"
             try:
                 await synthesize_speech(script_text or "。".join(sentences), full_audio)
-            except Exception:
-                full_audio = None
+            except Exception as exc:
+                raise CloudVideoServiceError("视频配音未能生成，请从原任务重试。") from exc
             if not sentences:
                 sentences = ["本期要点讲解"]
             if full_audio is not None:
@@ -170,12 +172,7 @@ class CloudVideoService:
                 probe_video(output_path)
                 return output_path, "local-lesson-cards"
             except Exception:
-                render_dry_run_video(
-                    output_path, topic=topic, key_points=key_points or texts,
-                    duration_sec=fallback_duration, audio_path=None, caption=caption,
-                    theme=theme,
-                )
-                return output_path, "local-ffmpeg-tts"
+                raise CloudVideoServiceError("讲解画面与配音合成失败，请从原任务重试。")
 
         render_scripted_lesson_video(
             output_path, topic=topic, sentences=texts, segment_durations=durations,
@@ -209,7 +206,8 @@ class CloudVideoService:
             "video_path": final_path, "script": script.script,
             "key_points": script.key_points, "duration_sec": round(measured, 2),
             "provider": "local", "model": model_label,
-            "script_model": script.model, "dry_run": True, "provider_task_id": None,
+            "script_model": script.model, "content_review": script.content_review,
+            "dry_run": True, "provider_task_id": None,
         }
 
     async def resume_pending_avatar(
@@ -246,7 +244,7 @@ class CloudVideoService:
             # the only remaining path and does not double-bill the old one.
             return None
         await on_stage("composing")
-        script = build_local_teaching_script(request)
+        script = await self._resolve_script(request)
         compose_teaching_video(
             avatar_video=avatar_path, output_path=final_path,
             topic=request.topic, key_points=script.key_points, theme=request.theme,
@@ -282,12 +280,9 @@ class CloudVideoService:
         try:
             await on_stage("generating_script")
             llm = await get_llm_service()
-            try:
-                script = await generate_teaching_script(
-                    request, llm, model_identifier=self.settings.script_model,
-                )
-            except ScriptGenerationError:
-                script = build_local_teaching_script(request)
+            script = await generate_teaching_script(
+                request, llm, model_identifier=self.settings.script_model,
+            )
             await on_stage("generating_audio")
             # TTS（Edge 在线语音）失败时降级为静音/本地渲染，保证视频仍能产出；
             # 在线语音恢复后自动回到带旁白的完整流程。

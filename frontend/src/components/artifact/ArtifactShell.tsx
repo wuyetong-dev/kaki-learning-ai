@@ -47,6 +47,7 @@ function kindLabel(kind: string) {
 
 function statusLabel(status: string) {
   const labels: Record<string, string> = { generated: '已生成', completed: '已保存', passed: '已通过检查', in_review: '审阅中', revision_required: '需要修订', blocked: '暂时受阻', ready: '可查看', success: '已完成', queued: '正在准备', planned: '正在准备', pending: '正在准备', running: '处理中', generating: '生成中', saving: '保存中', failed: '生成失败', error: '暂时不可用', draft: '草稿' };
+  if (status === 'partial') return '部分完成';
   return labels[String(status || '').toLowerCase()] || '已保存';
 }
 
@@ -75,6 +76,7 @@ export function ArtifactShell({ artifactId, initialVersionId, initialVersionNumb
   const [generating, setGenerating] = useState(false);
   const [derivedAction, setDerivedAction] = useState<string | null>(null);
   const [studyAction, setStudyAction] = useState<string | null>(null);
+  const [retryingVideo, setRetryingVideo] = useState(false);
   const [derivedResult, setDerivedResult] = useState<{ artifact_id: number; kind: string; title: string; summary: string } | null>(null);
   const [derivedError, setDerivedError] = useState('');
   const [newVersion, setNewVersion] = useState<ArtifactPublicProjection | null>(null);
@@ -102,7 +104,8 @@ export function ArtifactShell({ artifactId, initialVersionId, initialVersionNumb
     if (!daryaHost || !artifact) return;
     const verdict = String(artifact.canonical?.status.review_verdict || '').toUpperCase();
     const status = String(artifact.canonical?.status.canonical_status || artifact.status || '').toUpperCase();
-    if (verdict === 'PASS' || !['PLANNED', 'GENERATING', 'GENERATED', 'IN_REVIEW'].includes(status)) return;
+    const activeVideo = artifact.kind === 'video' && ['queued', 'generating_script', 'generating_audio', 'generating_avatar', 'composing'].includes(String(artifact.raw_data.status || '').toLowerCase());
+    if (!activeVideo && (verdict === 'PASS' || !['PLANNED', 'GENERATING', 'GENERATED', 'IN_REVIEW'].includes(status))) return;
     // Background artifacts progress independently of the chat response. Poll
     // the current version so an initially queued view becomes playable without
     // making the learner close and reopen it.
@@ -244,6 +247,16 @@ export function ArtifactShell({ artifactId, initialVersionId, initialVersionNumb
     catch (reason) { setError({ kind: 'export', message: reason instanceof Error ? reason.message : '导出失败；正文仍可查看。' }); }
   }
 
+  async function retryVideo() {
+    setRetryingVideo(true); setError(null);
+    try {
+      await postData(`/api/chat/tasks/videos/${artifactId}/retry`, {});
+      await load({ silent: true });
+    } catch (reason) {
+      setError({ kind: 'generate', message: httpErrorMessage(reason, '视频重试失败，请稍后再试。') });
+    } finally { setRetryingVideo(false); }
+  }
+
   if (loading) return <section className={styles.state} role="status"><LoaderCircle className={styles.spin} />正在加载学习资源与版本…</section>;
   if (!artifact) return <section className={styles.state} role="alert"><p>{error?.message || '学习资源不存在或无权访问'}</p><button onClick={() => void load()}>重新加载</button></section>;
   const daryaReviewPassed = artifact.canonical?.contract === 'darya.artifact.v1'
@@ -253,6 +266,16 @@ export function ArtifactShell({ artifactId, initialVersionId, initialVersionNumb
   // 由专用渲染器展示。
   const studyToolTypes = ['study_flashcard_deck', 'personalized_mistake_book', 'study_audio_lesson', 'study_picture_book'];
   const isStudyTool = studyToolTypes.includes(String(artifact.type || ''));
+  const videoStage = artifact.kind === 'video' ? String(artifact.raw_data.status || artifact.status || '').toLowerCase() : '';
+  if (daryaHost && artifact.kind === 'video' && videoStage !== 'ready') {
+    const stages: Record<string, string> = { queued: '视频排队中', generating_script: '正在编写教学讲稿', generating_audio: '正在生成配音', generating_avatar: '正在准备讲解画面', composing: '正在合成视频' };
+    return <section className={styles.state} role={videoStage === 'failed' ? 'alert' : 'status'}>
+      <h2>{videoStage === 'failed' ? '这次视频没有生成完成' : stages[videoStage] || '视频正在生成'}</h2>
+      <p>{videoStage === 'failed' ? String(artifact.raw_data.safe_error || '请从原任务重试。') : '完成后会在这里显示播放器，可以继续在对话中学习。'}</p>
+      {error && <p role="alert">{error.message}</p>}
+      {videoStage === 'failed' && <button disabled={retryingVideo} onClick={() => void retryVideo()}>{retryingVideo ? '正在重新排队…' : '重试这个视频'}</button>}
+    </section>;
+  }
   if (daryaHost && !daryaReviewPassed && !isStudyTool) {
     return <section className={styles.state} role="alert"><p>这份资料还没有通过正式检查，暂时不会在 DARYA 中打开。</p></section>;
   }
@@ -266,7 +289,8 @@ export function ArtifactShell({ artifactId, initialVersionId, initialVersionNumb
         {daryaHost
           ? <span className={styles.status}>v{artifact.version_number}</span>
           : <label className={styles.versionSelect}>版本<select value={artifact.version_number} onChange={event => void load({ version: Number(event.target.value) })}>{artifact.available_versions.map(item => <option key={item.version_id} value={item.version_number}>v{item.version_number}{item.is_current ? ' · 最新' : ''}</option>)}</select></label>}
-        <span className={styles.status}>{statusLabel(artifact.canonical?.status.canonical_status || artifact.status)}</span>
+        <span className={styles.status}>{statusLabel(artifact.status === 'partial' ? 'partial' : artifact.canonical?.status.canonical_status || artifact.status)}</span>
+        {daryaHost && ['presentation', 'lecture', 'document', 'mindmap', 'code'].includes(artifact.kind) && <button className={styles.primaryAction} onClick={() => void exportArtifact()}><Download size={16} />{artifact.kind === 'presentation' ? '导出 PPTX' : '导出'}</button>}
         {!daryaHost && <button className={styles.primaryAction} onClick={() => askAi()}><MessageCircle size={17} />问 {assistantName}</button>}
         {!daryaHost && canGenerateVersion && <button className={styles.primaryAction} onClick={() => setRevisionOpen(value => !value)}><Sparkles size={17} />生成新版本</button>}
         {!daryaHost && <details className={styles.more}><summary aria-label="更多操作"><MoreHorizontal size={19} /></summary><div><button onClick={() => void openCompare()}><Columns2 size={15} />比较版本</button><button onClick={() => void exportArtifact()}><Download size={15} />导出</button><button onClick={() => window.open(`/artifacts/${artifact.artifact_id}?version=${artifact.version_number}`, '_blank')}><Expand size={15} />全屏</button><button onClick={() => setFocusMode(value => !value)}><Focus size={15} />{focusMode ? '退出专注' : '专注模式'}</button></div></details>}

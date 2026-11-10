@@ -68,7 +68,11 @@ function TextDocument({ value }: { value: string }) {
 
 function TreeNode({ node }: { node: any }) {
   if (!node) return null;
-  return <li><span>{node.label || node.name || node.title || '未命名节点'}</span>{Array.isArray(node.children) && node.children.length ? <ul>{node.children.map((child: any, i: number) => <TreeNode key={child.id || i} node={child} />)}</ul> : null}</li>;
+  const label = node.label || node.name || node.title || '未命名节点';
+  const note = String(node.note || node.description || node.content || '').trim();
+  const children = Array.isArray(node.children) ? node.children : [];
+  const heading = <span>{label}{note && <small className={styles.treeNote}>{note}</small>}</span>;
+  return <li>{children.length ? <details open><summary>{heading}</summary><ul>{children.map((child: any, i: number) => <TreeNode key={child.id || i} node={child} />)}</ul></details> : heading}</li>;
 }
 
 function QuestionSet({ questions }: { questions: any[] }) {
@@ -149,6 +153,7 @@ function PictureBook({ book }: { book: Record<string, any> }) {
   const cover = safePictureBookImage(book.cover_image);
   const status = (book.image_status || {}) as Record<string, any>;
   const uncaptured = Number(status.remote || 0) + Number(status.missing || 0);
+  const unillustrated = Number(book.unillustrated_pages || 0);
   return <div className={styles.document} data-testid="artifact-picture-book">
     <div className={styles.pictureBookCover}>
       {cover
@@ -163,6 +168,9 @@ function PictureBook({ book }: { book: Record<string, any> }) {
         </span>
       </div>
     </div>
+    {unillustrated > 0 && <p className={styles.pictureBookNotice}>
+      正文已检查；{unillustrated} 页插图未完成，当前可阅读文字内容。{String(book.illustration_note || '')}
+    </p>}
     {uncaptured > 0 && (
       // 存下来的是当时能取到的图；取不到的如实说明，不装作完整。
       <p className={styles.pictureBookNotice}>
@@ -182,6 +190,7 @@ function PictureBook({ book }: { book: Record<string, any> }) {
               ? <img src={image} alt="" loading="lazy" />
               : <div className={styles.pictureBookPageFallback}>{page.image_note ? String(page.image_note) : '这一页没有插图'}</div>}
             {page.content ? <p>{String(page.content)}</p> : null}
+            {page.line ? <p>{String(page.line)}</p> : null}
             {page.fact ? <p className={styles.pictureBookFact}>小知识：{String(page.fact)}</p> : null}
           </details>
         </li>;

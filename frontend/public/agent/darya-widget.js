@@ -283,6 +283,7 @@
         chatUrl: chatUrl,
         imageUrl: imageUrl,
         authToken: this.getAttribute('data-auth-token') || '',
+        reviewStoryboard: this.reviewStoryboard,
         chatModel: cfg.chatModel || 'glm-4-flash',
         useAIImage: cfg.useAIImage !== false,
         imageProxy: this.getAttribute('proxy-base') || cfg.imageProxy || '/proxy?url='
@@ -373,7 +374,15 @@
           pageCount: parseInt(root.querySelector('.dw-pages').value, 10),
           style: root.querySelector('.dw-style').value,
           styleName: themeStyleName
-        }, { onStage: setStage, onProgress: setProgress }).then((artifact) => {
+        }, { onStage: setStage, onProgress: setProgress }).then(async (artifact) => {
+          if (typeof this.acceptArtifact !== 'function') {
+            throw new Error('绘本保存通道尚未接通，请重新打开后重试。');
+          }
+          var savedArtifact = await this.acceptArtifact(artifact);
+          if (!savedArtifact || !Array.isArray(savedArtifact.pages)) throw new Error('保存回执缺少最终正文，请从我的资料重新打开。');
+          artifact = savedArtifact;
+          var missing = artifact.pages.filter(function (page) { return !page.image_url; }).length;
+          setProgress(100, missing ? '正文已保存，' + missing + ' 页插图未完成' : !artifact.cover_image ? '正文已保存，封面插图未完成' : '绘本已完成并保存');
           // 渲染阅读器（<pb-reader> 为全局自定义元素）
           var mount = root.querySelector('.reader-mount');
           mount.innerHTML = '<pb-reader></pb-reader>';
@@ -386,7 +395,7 @@
               '<b class="warn">● 模板模式</b> 教研模型暂时不可用，本次正文为通用框架，不是针对「'
               + topic + '」的真实讲解';
           }
-          this._emit('generated', { artifact: artifact, topic: topic, degraded: !!(this._agent && this._agent._storyboardDegraded) });
+          this._emit('generated', { artifact: artifact, topic: topic, persisted: true, degraded: !!(this._agent && this._agent._storyboardDegraded) });
           root.querySelector('.btn-go').disabled = false;
           this._generating = false;
           return artifact;

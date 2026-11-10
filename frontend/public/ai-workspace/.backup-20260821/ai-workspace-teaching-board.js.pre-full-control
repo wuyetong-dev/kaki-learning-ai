@@ -1,0 +1,292 @@
+(function(root,factory){
+  var api=factory();
+  if(typeof module==='object'&&module.exports) module.exports=api;
+  if(root) root.KakiTeachingBoard=api;
+}(typeof window!=='undefined'?window:globalThis,function(){
+  'use strict';
+  var TEMPLATES=Object.freeze(['bullet_slide','step_explanation','formula_board','comparison_board','flow','timeline','worked_example','mini_demo','diagram']);
+  var SVG_NS='http://www.w3.org/2000/svg';
+  // 口语连接词：黑板只呈现结构化教学信息，这些口语句子不进入板书
+  var SPOKEN_PATTERNS=[/^(好的|嗯|好|对|没错|是的|首先|然后|接着|最后|我们|大家|同学们|各位|这节课|接下来|下面|这里|那里|另外|除此之外|总之|总结一下|所以|因此|现在|开始|来|看|我|你|如果|比如|例如|可以|需要|注意|记住|想一下|回顾一下)/, /^(这是|这就是|那就是|让我们|我们一起|我们来|请|让我们)/];
+  function text(v){return String(v==null?'':v).trim();}
+  function isSpokenLine(line){
+    if(!line||line.length<3)return true;
+    if(/^[\-*•]|\d+[.)]/.test(line))return false;
+    if(/[=＋+\-×÷*/^]/.test(line))return false;
+    if(/^第[一二三四五12345]步|步骤/.test(line))return false;
+    for(var i=0;i<SPOKEN_PATTERNS.length;i++){if(SPOKEN_PATTERNS[i].test(line))return true;}
+    return false;
+  }
+  // 板书 / 口语分离：从整段 AI 输出中提取结构化教学行，过滤旁白与口语句
+  // 优先识别老师的显式板书块 【板书】…【/板书】 或 [blackboard]…[/blackboard]；
+  // 无显式块时回退到启发式提取
+  function extractBoardBlock(value){
+    var v=text(value);
+    var m=v.match(/\[blackboard\]([\s\S]*?)\[\/blackboard\]/);
+    if(m) return m[1];
+    m=v.match(/【板书】([\s\S]*?)(?:【\/板书】|\n*【板书结束】)/);
+    if(m) return m[1];
+    return null;
+  }
+  // ASCII 文本图行（老师用字符画的柱状图等）不进入板书列表
+  function isAsciiArtLine(line){
+    if(/^\s*(\`\`\`|~~~)/.test(line)) return true;
+    if(/^(高度|长度|数值|数量|百分比|cm|单位)\s*[（(]?/.test(line)) return true;
+    if(/^[*\s]*$/.test(line)) return true; // 纯星号/空格残留
+    return /[■▓█]|[|│]\s*[0-9]|[+＋][—\-＝=]|┃|━|\/\\|\|\\/.test(line)||(/[|│]/.test(line)&&/[0-9]/.test(line));
+  }
+  // 去 markdown 粗体/斜体标记，保留文字
+  function stripMarkdown(line){
+    return String(line||'').replace(/\*\*([^*]+)\*\*/g,'$1').replace(/\*([^*]+)\*/g,'$1').replace(/__([^_]+)__/g,'$1');
+  }
+  // 「黑板要点：」/「要点：」前缀后的内容是结构化板书
+  function extractPointsBlock(value){
+    var v=text(value);
+    var m=v.match(/(?:黑板要点|要点|板书要点|知识点)[：:]\s*([\s\S]*)/);
+    if(m) return m[1];
+    return null;
+  }
+  function cleanBoardLines(value){
+    var block=extractBoardBlock(value);
+    if(block!=null){
+      return block.split(/\n+/).map(function(line){return stripMarkdown(line.replace(/^\s*(?:[-*•]|\d+[.)]|步骤[一二三四五12345]?[：:]?)\s*/,'').trim());}).filter(function(line){return line&&!/^标题[：:]/.test(line)&&!diagramKind(line)&&!/^图[：:]\s*$/.test(line)&&!isAsciiArtLine(line);});
+    }
+    var pointsBlock=extractPointsBlock(value);
+    if(pointsBlock!=null){
+      return pointsBlock.split(/\n+/).map(function(line){return stripMarkdown(line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,'').trim());}).filter(function(line){return line&&!isAsciiArtLine(line);});
+    }
+    return text(value).split(/\n+/).map(function(line){return stripMarkdown(line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,'').trim());}).filter(function(line){return line&&!isSpokenLine(line)&&!isAsciiArtLine(line);});
+  }
+  function chooseTemplate(content,context){
+    // 优先基于板书块内容判断（板书块是老师显式给出的结构化内容，不含口语）
+    var block=extractBoardBlock(content);
+    var value=text(block!=null?block:content);
+    var action=text(context&&context.action);
+    if(diagramKind(value)) return 'diagram';
+    // Pedagogical intent wins over broad subject words such as “函数”.
+    if(action==='misconception_distinction'||/区别|对比|相同|不同/.test(value)) return 'comparison_board';
+    if(/时间线|时间轴|先后顺序|阶段|历程|演变/.test(value)) return 'timeline';
+    if(action==='transfer_challenge'||/迁移|流程|先.*再|然后/.test(value)) return 'flow';
+    if(/例题|例如|举个例|示范/.test(value)) return 'worked_example';
+    if(/(?:公式|方程)\s*[:：]?\s*[^。！？【]{0,60}[=＋+\-×÷*/^][^。！？【]{0,60}/.test(value)) return 'formula_board';
+    if(/第[一二三四五12345]步|步骤|一步/.test(value)) return 'step_explanation';
+    if(/演示|变化|观察/.test(value)) return 'mini_demo';
+    return 'bullet_slide';
+  }
+  // —— 图形绘制：从教学内容中识别图形规格（几何 / 统计 / 运动图） ——
+  // 仅当存在显式「图:xxx」指令，或内容明确要求画图（示意图/图形/画出）时才渲染图形，
+  // 避免正文提到「三角形」等词就误触发。
+  function diagramKind(value){
+    var v=text(value);
+    var explicit=v.match(/图[：:]?\s*(柱状图|柱形图|条形图|饼图|折线图|三角形|圆|运动轨迹|轨迹|抛物线|运动示意|位移|速度|bar\s*chart|pie|line\s*chart|triangle|circle|trajectory|motion)/i);
+    if(explicit) return normalizeDiagramKind(explicit[1]);
+    var drawRequest=/(画|绘制|示意|图示|图形|图表|柱状图|饼图|折线图|轨迹|抛物线|运动示意|位移|速度|bar\s*chart|pie|line\s*chart|triangle|circle|trajectory|motion)/i;
+    if(!drawRequest.test(v)) return null;
+    if(/柱状图|柱形图|条形图|bar\s*chart/i.test(v)) return 'bar';
+    if(/饼图|pie/i.test(v)) return 'pie';
+    if(/折线图|折线|line\s*chart/i.test(v)) return 'line';
+    if(/运动轨迹|轨迹|抛物线|抛体|运动示意|位移|速度|trajectory|motion/i.test(v)) return 'trajectory';
+    if(/(?:画|绘制|示意|图示).{0,6}三角形|(?:^|[^直角等腰])三角形.{0,4}(?:示意|图形)|triangle/i.test(v)) return 'triangle';
+    if(/(?:画|绘制|示意|图示).{0,6}圆|圆形|圆[的周]|circle/i.test(v)) return 'circle';
+    return null;
+  }
+  function normalizeDiagramKind(k){
+    var s=String(k||'').toLowerCase();
+    if(/柱状|条形|bar/.test(s)) return 'bar';
+    if(/饼|pie/.test(s)) return 'pie';
+    if(/折线|line/.test(s)) return 'line';
+    if(/轨迹|抛物线|运动|位移|速度|trajectory|motion/.test(s)) return 'trajectory';
+    if(/三角|triangle/.test(s)) return 'triangle';
+    if(/圆|circle/.test(s)) return 'circle';
+    return null;
+  }
+  function parseNumbers(value){
+    var matches=text(value).match(/\d+(?:\.\d+)?/g)||[];
+    return matches.map(Number);
+  }
+  function diagramSpec(content){
+    var kind=diagramKind(content);
+    if(!kind) return null;
+    var spec={kind:kind,caption:''};
+    var sourceText=extractBoardBlock(content)||extractPointsBlock(content)||text(content);
+    // 统计图：优先取「图:xxx」指令行中的数值；其次从「名称：数值」行提取；最后用演示默认值
+    if(kind==='bar'||kind==='pie'||kind==='line'){
+      var explicitLine=text(sourceText).split(/\n+/).map(function(l){return l.trim();}).filter(function(l){return /^图[：:]/.test(l);})[0];
+      var nums=explicitLine?parseNumbers(explicitLine):[];
+      if(!nums.length){
+        // 剥离 ASCII 图代码块，避免把刻度数字当数据
+        var cleanText=text(sourceText).replace(/(\`\`\`|~~~)[\s\S]*?(\`\`\`|~~~)/g,' ').replace(/[|│┃━—\-＝=+＋■▓█]/g,' ');
+        var pairRe=/([A-Za-z\u4e00-\u9fa5]{2,8})[：:]?\s*(?:为|约|是|最[高低]|居中)?[（(]?\s*(\d+(?:\.\d+)?)(?:cm|厘米|米|%)?/g;
+        var pairMatch;
+        var excludeRe=/(高度|长度|数值|厘米|高度|面积|总量|数据)/;
+        while((pairMatch=pairRe.exec(cleanText))!==null){
+          if(!excludeRe.test(pairMatch[1])) nums.push(Number(pairMatch[2]));
+          if(nums.length>=8) break;
+        }
+      }
+      spec.values=nums.length?nums.slice(0,8):[30,55,42,68];
+      // 图形标题：指令行中图形名之后、数字之前的文字（如「图:柱状图 植物高度 30 55」→ 植物高度）
+      var captionMatch=explicitLine?explicitLine.replace(/^图[：:]\s*/,'').replace(/^(柱状图|柱形图|条形图|饼图|折线图)\s*/,'').replace(/\d+(?:\.\d+)?\s*/g,'').replace(/[：:\s]+$/,'').trim():'';
+      if(captionMatch&&!/^[\d\s\.]+$/.test(captionMatch)) spec.caption=captionMatch;
+      if(!spec.caption){
+        // 取第一段非代码块文本中的标题描述（排除「结论」「总结」等收尾语与纯数字）
+        var cleanForCaption=text(sourceText).replace(/(\`\`\`|~~~)[\s\S]*?(\`\`\`|~~~)/g,' ').replace(/[|│┃━—\-＝=+＋■▓█]/g,' ');
+        var labelMatch=cleanForCaption.match(/(?:柱状图|饼图|折线图|图表|对比图|展示)[:：]?\s*([^，。；\n]{2,16})/);
+        if(labelMatch&&!/^(结论|总结|汇总)/.test(labelMatch[1])&&!/^[\d\s\.%]+$/.test(labelMatch[1])) spec.caption=labelMatch[1];
+      }
+    }
+    return spec;
+  }
+  function svgEl(doc,ns,tag,attrs,content){
+    var node=doc.createElementNS(ns,tag);
+    if(attrs){for(var key in attrs){if(attrs.hasOwnProperty(key))node.setAttribute(key,attrs[key]);}}
+    if(content!=null)node.textContent=content;
+    return node;
+  }
+  function renderDiagram(doc,spec){
+    var svg=svgEl(doc,SVG_NS,'svg',{viewBox:'0 0 360 200',role:'img','class':'kaki-board-svg'});
+    if(spec.kind==='triangle'){
+      svg.appendChild(svgEl(doc,SVG_NS,'polygon',{points:'40,170 320,170 180,26','class':'kaki-diagram-shape'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'180',y:'192','class':'kaki-diagram-label'},'三角形'));
+    }else if(spec.kind==='circle'){
+      svg.appendChild(svgEl(doc,SVG_NS,'circle',{cx:'180',cy:'105',r:'72','class':'kaki-diagram-shape'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'180',y1:'105',x2:'252',y2:'105','class':'kaki-diagram-aux'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'circle',{cx:'180',cy:'105',r:'4','class':'kaki-diagram-dot'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'230',y:'98','class':'kaki-diagram-label'},'r'));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'180',y:'192','class':'kaki-diagram-label'},'圆'));
+    }else if(spec.kind==='bar'){
+      var values=spec.values||[30,55,42,68];
+      var max=Math.max.apply(null,values.concat([1]));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'350',y2:'170','class':'kaki-diagram-axis'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'30',y2:'20','class':'kaki-diagram-axis'}));
+      var slot=320/values.length;
+      values.forEach(function(v,i){
+        var h=Math.max(6,(v/max)*140);
+        var x=34+i*slot;
+        var bar=svgEl(doc,SVG_NS,'rect',{x:String(x),y:String(170-h),width:String(Math.max(12,slot*0.5)),height:String(h),rx:'3','class':'kaki-diagram-bar'});
+        bar.setAttribute('data-step',String(i));
+        svg.appendChild(bar);
+        svg.appendChild(svgEl(doc,SVG_NS,'text',{x:String(x+slot*0.25),y:'185','class':'kaki-diagram-label'},String(v)));
+      });
+    }else if(spec.kind==='pie'){
+      var pv=spec.values||[35,25,20,20];
+      var total=pv.reduce(function(s,v){return s+Math.max(0,v);},0)||1;
+      var cx=180,cy=100,r=70,angle=-90;
+      var colors=['rgba(240,220,140,.85)','rgba(214,170,110,.85)','rgba(160,200,160,.85)','rgba(220,180,140,.85)','rgba(200,200,170,.85)','rgba(180,190,150,.85)'];
+      pv.forEach(function(v,i){
+        var frac=Math.max(0,v)/total;
+        var a1=angle,a2=angle+frac*360;
+        var x1=cx+r*Math.cos(a1*Math.PI/180),y1=cy+r*Math.sin(a1*Math.PI/180);
+        var x2=cx+r*Math.cos(a2*Math.PI/180),y2=cy+r*Math.sin(a2*Math.PI/180);
+        var large=frac>0.5?1:0;
+        var d='M '+cx+','+cy+' L '+x1+','+y1+' A '+r+','+r+' 0 '+large+' 1 '+x2+','+y2+' Z';
+        var slice=svgEl(doc,SVG_NS,'path',{d:d,fill:colors[i%colors.length],'class':'kaki-diagram-slice'});
+        slice.setAttribute('data-step',String(i));
+        svg.appendChild(slice);
+        angle=a2;
+      });
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'180',y:'192','class':'kaki-diagram-label'},'饼图'));
+    }else if(spec.kind==='line'){
+      var lv=spec.values||[20,42,35,60,48,72];
+      var lmax=Math.max.apply(null,lv.concat([1]));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'350',y2:'170','class':'kaki-diagram-axis'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'30',y2:'20','class':'kaki-diagram-axis'}));
+      var pts=lv.map(function(v,i){
+        var x=40+(300/Math.max(1,lv.length-1))*i;
+        var y=170-(v/lmax)*140;
+        return [x,y];
+      });
+      var trace=svgEl(doc,SVG_NS,'polyline',{points:pts.map(function(p){return p.join(',');}).join(' '),'class':'kaki-diagram-trace'});
+      svg.appendChild(trace);
+      pts.forEach(function(p,i){
+        var dot=svgEl(doc,SVG_NS,'circle',{cx:String(p[0]),cy:String(p[1]),r:'4','class':'kaki-diagram-dot'});
+        dot.setAttribute('data-step',String(i));
+        svg.appendChild(dot);
+      });
+    }else if(spec.kind==='trajectory'){
+      // 运动轨迹图：抛物线 + 起点/最高点/落点标注
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'350',y2:'170','class':'kaki-diagram-axis'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'30',y1:'170',x2:'30',y2:'20','class':'kaki-diagram-axis'}));
+      var path=svgEl(doc,SVG_NS,'path',{d:'M 60,170 Q 160,18 320,170','class':'kaki-diagram-trace'});
+      path.setAttribute('data-step','0');
+      svg.appendChild(path);
+      svg.appendChild(svgEl(doc,SVG_NS,'line',{x1:'160',y1:'170',x2:'160',y2:'26','class':'kaki-diagram-aux'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'circle',{cx:'60',cy:'170',r:'4','class':'kaki-diagram-dot'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'circle',{cx:'160',cy:'98',r:'4','class':'kaki-diagram-dot'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'circle',{cx:'320',cy:'170',r:'4','class':'kaki-diagram-dot'}));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'50',y:'188','class':'kaki-diagram-label'},'起点'));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'150',y:'88','class':'kaki-diagram-label'},'最高点'));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'312',y:'188','class':'kaki-diagram-label'},'落点'));
+      svg.appendChild(svgEl(doc,SVG_NS,'text',{x:'180',y:'194','class':'kaki-diagram-label'},'运动轨迹'));
+    }
+    return svg;
+  }
+  function payloadFor(template,content,context){
+    var lines=cleanBoardLines(content); var title=text(context&&context.title)||'柿小吉的即时板书';
+    var block=extractBoardBlock(content);
+    if(block!=null){
+      var titleLine=block.split(/\n+/).map(function(l){return l.trim();}).filter(function(l){return /^标题[：:]/.test(l);})[0];
+      if(titleLine) title=titleLine.replace(/^标题[：:]\s*/,'').trim();
+    }
+    var first=lines[0]||text(content).slice(0,80)||'我们先把关键点放到黑板上。';
+    if(template==='diagram') { var spec=diagramSpec(content); return {title:title,spec:spec,caption:spec&&spec.caption||''}; }
+    if(template==='formula_board') return {title:title,formula:(text(content).match(/[^。！？\n]{0,50}[=＋+\-×÷*/^][^。！？\n]{0,60}/)||[])[0]||first,notes:lines.slice(0,3)};
+    if(template==='comparison_board') return {title:title,left:{label:'先看这一边',items:lines.slice(0,2)},right:{label:'再对照这一边',items:lines.slice(2,4).length?lines.slice(2,4):[first]}};
+    if(template==='flow') return {title:title,steps:(lines.length?lines:[first]).slice(0,5)};
+    if(template==='timeline') return {title:title,steps:(lines.length?lines:[first]).slice(0,5)};
+    if(template==='worked_example') return {title:title,prompt:first,steps:(lines.slice(1).length?lines.slice(1):['先找已知条件','再选择对应规则','最后检查结果']).slice(0,4)};
+    if(template==='mini_demo') return {title:title,caption:first,values:[28,54,76,43,68]};
+    if(template==='step_explanation') return {title:title,steps:(lines.length?lines:[first]).slice(0,5)};
+    return {title:title,items:(lines.length?lines:[first]).slice(0,5)};
+  }
+  function createElement(doc,tag,cls,content){var el=doc.createElement(tag);if(cls)el.className=cls;if(content!=null)el.textContent=text(content);return el;}
+  function createRenderer(host,options){
+    options=options||{}; var doc=host.ownerDocument; var current={template:'',payload:null,step:0};
+    // 丝滑更新：内容替换时旧内容先淡出，新内容渐显上移
+    function transitionIn(node){
+      if(!node)return;
+      node.style.opacity='0';
+      node.style.transform='translateY(8px)';
+      window.setTimeout(function(){
+        node.style.transition='opacity .3s ease, transform .3s ease';
+        node.style.opacity='1';
+        node.style.transform='translateY(0)';
+      },16);
+    }
+    function signal(step){var nodes=Array.prototype.slice.call(host.querySelectorAll('[data-step]'));var index=Math.max(0,Number(step)||0);current.step=index;if(typeof options.onStep==='function')options.onStep({template:current.template,step:index,total:Math.max(1,nodes.length),target:{kind:'board_step',step:index}});}
+    function skeleton(template,title){host.innerHTML='';host.dataset.template=template;host.dataset.phase='skeleton';var head=createElement(doc,'header','kaki-board-head');head.append(createElement(doc,'small','', '即时教学板书'),createElement(doc,'strong','',title||'正在准备板书…'));host.appendChild(head);var body=createElement(doc,'div','kaki-board-body');body.appendChild(createElement(doc,'p','kaki-board-skeleton','先把结构放出来，内容会和讲解一起补齐。'));host.appendChild(body);transitionIn(head);transitionIn(body);}
+    function render(template,payload){
+      if(TEMPLATES.indexOf(template)<0) template='bullet_slide'; current={template:template,payload:payload||{},step:0};
+      // 淡出旧内容，再替换为新内容（避免生硬跳变）
+      var oldChildren=Array.prototype.slice.call(host.children||[]);
+      oldChildren.forEach(function(child){child.style.transition='opacity .22s ease';child.style.opacity='0';});
+      var replace=function(){
+        host.innerHTML='';host.dataset.template=template;host.dataset.phase='content';var head=createElement(doc,'header','kaki-board-head');head.append(createElement(doc,'small','', '即时教学板书'),createElement(doc,'strong','',payload.title||'柿小吉的板书'));host.appendChild(head);var body=createElement(doc,'div','kaki-board-body');
+        if(template==='diagram'){
+          var figure=createElement(doc,'figure','kaki-board-diagram');
+          figure.appendChild(renderDiagram(doc,payload.spec||{}));
+          if(payload.caption)figure.appendChild(createElement(doc,'figcaption','',payload.caption));
+          body.appendChild(figure);
+        }else if(template==='bullet_slide'){
+          var ul=createElement(doc,'ul','kaki-board-list');(payload.items||[]).forEach(function(item,i){var li=createElement(doc,'li','kaki-board-step',item);li.dataset.step=String(i);ul.appendChild(li);});body.appendChild(ul);
+        }else if(template==='step_explanation'||template==='flow'||template==='timeline'){
+          var flow=createElement(doc,'ol',template==='flow'?'kaki-board-flow':(template==='timeline'?'kaki-board-timeline':'kaki-board-steps'));(payload.steps||[]).forEach(function(item,i){var li=createElement(doc,'li','kaki-board-step',item);li.dataset.step=String(i);flow.appendChild(li);});body.appendChild(flow);
+        }else if(template==='formula_board'){
+          body.append(createElement(doc,'div','kaki-board-formula',payload.formula||''));var notes=createElement(doc,'ul','kaki-board-list');(payload.notes||[]).forEach(function(n,i){var li=createElement(doc,'li','kaki-board-step',n);li.dataset.step=String(i);notes.appendChild(li);});body.appendChild(notes);
+        }else if(template==='comparison_board'){
+          var grid=createElement(doc,'div','kaki-board-compare');[payload.left||{},payload.right||{}].forEach(function(side,sideIndex){var col=createElement(doc,'section','');col.appendChild(createElement(doc,'strong','',side.label||'对照'));(side.items||[]).forEach(function(item,i){var p=createElement(doc,'p','kaki-board-step',item);p.dataset.step=String(sideIndex*2+i);col.appendChild(p);});grid.appendChild(col);});body.appendChild(grid);
+        }else if(template==='worked_example'){
+          body.append(createElement(doc,'p','kaki-board-problem',payload.prompt||''));var steps=createElement(doc,'ol','kaki-board-steps');(payload.steps||[]).forEach(function(item,i){var li=createElement(doc,'li','kaki-board-step',item);li.dataset.step=String(i);steps.appendChild(li);});body.appendChild(steps);
+        }else if(template==='mini_demo'){
+          body.append(createElement(doc,'p','kaki-board-caption',payload.caption||''));var demo=createElement(doc,'div','kaki-board-demo');(payload.values||[]).forEach(function(v,i){var bar=createElement(doc,'span','kaki-board-demo-bar');bar.style.setProperty('--demo-value',Math.max(8,Math.min(100,Number(v)||10))+'%');bar.dataset.step=String(i);demo.appendChild(bar);});body.appendChild(demo);
+        }
+        host.appendChild(body); highlight(0); transitionIn(head); transitionIn(body); return current;
+      };
+      if(oldChildren.length) window.setTimeout(replace,220); else replace();
+    }
+    function highlight(step){var index=Number(step)||0;signal(index);var nodes=Array.prototype.slice.call(host.querySelectorAll('[data-step]'));nodes.forEach(function(node){node.classList.toggle('is-active',Number(node.dataset.step)===index);});}
+    function progress(content,context){var template=chooseTemplate(content,context);var payload=payloadFor(template,content,context);if(current.template!==template) skeleton(template,payload.title);return render(template,payload);}
+    return {templates:TEMPLATES.slice(),skeleton:skeleton,render:render,progress:progress,highlight:highlight,getState:function(){return Object.assign({},current);},clear:function(){host.innerHTML='';host.dataset.phase='empty';current={template:'',payload:null,step:0};}};
+  }
+  return {TEMPLATES:TEMPLATES,chooseTemplate:chooseTemplate,payloadFor:payloadFor,diagramKind:diagramKind,diagramSpec:diagramSpec,cleanBoardLines:cleanBoardLines,createRenderer:createRenderer};
+}));

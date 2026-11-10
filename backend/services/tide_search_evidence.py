@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import asyncio
 import ipaddress
+import inspect
 import json
 import os
 import re
@@ -43,11 +44,14 @@ _http_client: httpx.AsyncClient | None = None
 def _search_client() -> httpx.AsyncClient:
     global _http_client
     if _http_client is None or _http_client.is_closed:
+        # The packaged runtime pins httpx 0.25; newer installations renamed
+        # proxies to proxy. Build against the installed public signature.
+        proxy_name = "proxy" if "proxy" in inspect.signature(httpx.AsyncClient).parameters else "proxies"
         _http_client = httpx.AsyncClient(
             follow_redirects=True,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
             headers={"User-Agent": "Mozilla/5.0 (compatible; DARYA-Evidence/1.0)"},
-            proxy=_search_proxy_argument(),
+            **{proxy_name: _search_proxy_argument()},
             trust_env=_search_trust_env(),
         )
     return _http_client
@@ -1759,6 +1763,7 @@ def build_evidence_directive(bundle: EvidenceBundle) -> str:
     return (
         "本轮已执行真实外部检索。以下 JSON 是唯一允许引用的外部证据：\n" + payload + "\n"
         "中心先给一个人话结论，必要时补一个重要保留。不得发明 URL、标题、日期、作者或统计。"
+        "引用链接必须逐字复制 sources.url，保留路径和查询参数，不得自行改成主页或删掉参数。"
         "FACT 必须能由 evidence sources 直接支持；弱来源只能写成意见或体验。"
         "若 review_disposition=ANSWER，证据阈值已经达到：直接回答，不要用笼统的‘证据不足’拒绝。"
         "若 review_disposition=CALIBRATED_FALLBACK，有界检索已经结束：仍要回答证据可支持、可信内部上下文或稳定一般知识能支持的部分，"

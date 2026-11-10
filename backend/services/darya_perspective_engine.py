@@ -520,6 +520,12 @@ def build_perspective_directive(state: dict[str, Any]) -> str:
             "goal_collaboration",
         )
     }
+    board_available = bool((state.get("capabilities") or {}).get("blackboard", {}).get("available"))
+    board_directive = (
+        "黑板能力可调用；本轮是否已画出或修改，以 DemonstrationIntent 的实际执行回执为准。"
+        if board_available else
+        "本轮没有可用的黑板能力回执；不得声称已操作成功。"
+    )
     return (
         "DARYA 当前视角（仅用于本轮决策，不向用户展示字段或推理过程）：\n"
         + json.dumps(selected, ensure_ascii=False)
@@ -530,8 +536,7 @@ def build_perspective_directive(state: dict[str, Any]) -> str:
         "没有证据支持的示例数字必须写成 XX、占位值或明确的假设，不能伪装成真实市场数据。"
         "若 action=PREPARE，先产出可用 V0；若 action=CLARIFY，只问 clarification_question；"
         "若 action=SEARCH，结论必须等待并服从证据契约。"
-        "当前 Tide 对话的 Blackboard 不可调用：不得声称已经放到黑板、画到黑板或操作黑板；"
-        "用户要求时，坦诚说明并改用真实可用的 Sidecar/工作对象。"
+        + board_directive
     )
 
 

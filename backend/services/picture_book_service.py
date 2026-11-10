@@ -5,20 +5,15 @@ The 教学绘本 itself is produced in the browser by the storybook web componen
 and the style-consistency pass. That component has no persistence of its own,
 so a finished book used to vanish the moment its overlay closed.
 
-This module accepts that component's own payload, validates it against a
-bounded mechanical contract, and stores it through the existing
-`GeneratedItem` / `GeneratedItemVersion` authority. It adds no second artifact
-store and no second reviewer; like the other study tools, the book carries its
-own generation-time contract instead of the canonical teaching-artifact PASS
-requirement.
-
-The contract is deliberately mechanical: page/text counts, field ceilings,
-image form and total payload size. It does not judge teaching quality, and it
-does not invent anything the component did not produce.
+The existing teaching-content gate reviews scripts before illustration and
+checks the actual final text again at save. Storage and version authority stay
+with GeneratedItem / GeneratedItemVersion. Illustration delivery is tracked
+separately from text quality; missing pictures do not become a complete book.
 """
 from __future__ import annotations
 
 import base64
+import copy
 import binascii
 import hashlib
 import json
@@ -33,7 +28,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import GeneratedItem
+from schemas.canonical_artifacts import CreateArtifactReviewRequest
+from services.canonical_artifacts import create_trusted_review
 from services.workspace_artifact_versions import ensure_initial_version
+from services.content_quality_gate import (
+    KIND_PICTURE_BOOK, quality_receipt, run_content_quality_gate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,10 +127,14 @@ def _clean_page(entry: Any, position: int) -> dict[str, Any]:
         "content": content,
         "stage_label": _clean_text(entry.get("stage_label"), _MAX_SHORT_TEXT),
         "fact": _clean_text(entry.get("fact"), _MAX_PAGE_FACT),
+        "line": _clean_text(entry.get("line"), _MAX_PAGE_TEXT),
         "image_url": image,
+        "image_fallback_reason": _clean_text(entry.get("image_fallback_reason"), 200) or None,
     }
     if image_reason:
         page["image_note"] = image_reason
+    elif entry.get("image_note"):
+        page["image_note"] = _clean_text(entry["image_note"], 200)
     return page
 
 
@@ -146,10 +150,15 @@ def _clean_quiz(entry: Any) -> dict[str, Any] | None:
         for option in (raw_options if isinstance(raw_options, (list, tuple)) else [])
     ]
     options = [option for option in options if option][:_MAX_QUIZ_OPTIONS]
+    answer = entry.get("answer")
+    if isinstance(answer, int) and not isinstance(answer, bool):
+        if answer < 0 or answer >= len(options):
+            raise PictureBookError("绘本测评答案超出选项范围。")
+        answer = options[answer]
     return {
         "question": question,
         "options": options,
-        "answer": _clean_text(entry.get("answer"), _MAX_SHORT_TEXT),
+        "answer": _clean_text(answer, _MAX_SHORT_TEXT),
         "explanation": _clean_text(entry.get("explanation"), _MAX_QUIZ_TEXT),
     }
 
@@ -305,10 +314,149 @@ def validate_picture_book(payload: Any) -> dict[str, Any]:
         "pages": pages,
         "quiz": quiz,
         "storyboard_degraded": bool(payload.get("degraded")),
+        "illustration_note": _clean_text(payload.get("illustration_note"), 200),
     }
     if cover_reason:
         book["cover_note"] = cover_reason
+    elif payload.get("cover_note"):
+        book["cover_note"] = _clean_text(payload["cover_note"], 200)
     return book
+
+
+def _teaching_candidate(book: dict[str, Any]) -> dict[str, Any]:
+    """Review the visible text, without sending illustration bytes to a model."""
+    return {
+        "title": book.get("title"),
+        "summary": book.get("summary"),
+        "thinking_question": book.get("thinking_question"),
+        "pages": [
+            {key: page.get(key, "") for key in ("title", "content", "line", "fact", "image_prompt")}
+            for page in book.get("pages") or []
+        ],
+        "quiz": book.get("quiz") or [],
+    }
+
+
+def _readable_storyboard(story: dict[str, Any], *, quiz_count: int) -> dict[str, Any]:
+    """Keep the reviewed text identical to what the browser reader can show."""
+    result = {**story}
+    result["pages"] = [{**page,
+        "title": _clean_text(page.get("title"), 24),
+        "content": _clean_text(page.get("content"), _MAX_PAGE_TEXT),
+        "line": _clean_text(page.get("line"), 400),
+        "fact": _clean_text(page.get("fact"), _MAX_PAGE_FACT),
+    } for page in story.get("pages") or []]
+    quiz = story.get("quiz") or []
+    if not isinstance(quiz, list) or len(quiz) != quiz_count or len(quiz) > 3:
+        raise PictureBookError("绘本测评题数发生变化，请重新生成。")
+    normalized = []
+    for entry in quiz:
+        options = entry.get("options") if isinstance(entry, dict) else None
+        if not isinstance(options, list) or not 2 <= len(options) <= 4:
+            raise PictureBookError("绘本测评缺少完整选项，请重新生成。")
+        cleaned = _clean_quiz(entry)
+        answer = entry.get("answer")
+        if not isinstance(answer, int) and isinstance(answer, str) and options.count(answer) == 1:
+            answer = options.index(answer)
+        if (not cleaned or len(cleaned["options"]) != len(options)
+                or isinstance(answer, bool) or not isinstance(answer, int)
+                or not 0 <= answer < len(options)):
+            raise PictureBookError("绘本测评答案无法对应选项，请重新生成。")
+        normalized.append({**cleaned, "answer": answer})
+    result["quiz"] = normalized
+    return result
+
+
+def _apply_teaching_edits(candidate: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Revise only named teaching fields; page structure and media stay fixed."""
+    edits = patch.get("edits")
+    if not isinstance(edits, list) or len(edits) > 40:
+        raise PictureBookError("教学修订格式无效。")
+    result = copy.deepcopy(candidate)
+    for edit in edits:
+        path = edit.get("path") if isinstance(edit, dict) else None
+        if not isinstance(path, list):
+            raise PictureBookError("教学修订位置无效。")
+        if len(path) == 1 and path[0] in {"title", "summary", "thinking_question"}:
+            target, key = result, path[0]
+        elif len(path) == 3 and path[0] in {"pages", "quiz"}:
+            collection, index, key = path
+            allowed = {"title", "content", "line", "fact", "image_prompt"} if collection == "pages" else {"question", "options", "answer", "explanation"}
+            if (key not in allowed or isinstance(index, bool) or not isinstance(index, int)
+                    or not 0 <= index < len(result.get(collection) or [])):
+                raise PictureBookError("教学修订位置超出范围。")
+            target = result[collection][index]
+        else:
+            raise PictureBookError("教学修订不得改变页面结构或插图。")
+        target[key] = edit.get("value")
+    return result
+
+
+async def _check_teaching_content(book: dict[str, Any], *, topic: str, grade: str,
+                                  allow_revision: bool) -> dict[str, Any]:
+    candidate = _teaching_candidate(book)
+    page_count = len(candidate["pages"])
+    quiz_count = len(candidate["quiz"])
+
+    async def revise(**kwargs):
+        from services.llm_service import get_llm_service
+        from services.content_quality_gate import _generate_review_json
+
+        llm = await get_llm_service()
+        prompt = (
+            "你是教学绘本编辑。只修订独立评审指出的具体问题，不重写整本。只输出字段修改JSON。\n"
+            f"主题与具体要求：{topic}\n学段：{grade}\n正文页数必须保持{page_count}页。\n"
+            "逐页保留title/content/line/fact/image_prompt字段；知识便签、正文和测评答案分别核算。"
+            "保持原有的适用范围和成立条件，不把局部阶段写成全过程，不为扩充篇幅引入无关的新知识。"
+            '输出格式：{"edits":[{"path":["pages",0,"fact"],"value":"修改后的完整字段文本"}]}。数组下标从0开始。'
+            "可修改title/summary/thinking_question、pages下的title/content/line/fact/image_prompt、quiz下的question/options/answer/explanation。"
+            "只列出确需修订的字段，其他字段绝不修改；不要改页面或题目数量。"
+            "不得改成通用学习建议，不得省掉用户点名的例子。若需要图示，用image_prompt给出准确的绘制内容，"
+            "不宣称图片已经生成。保留quiz/summary/thinking_question。\n"
+            f"quiz必须仍为{quiz_count}题；每题保留question/options/answer/explanation，options为2到4个字符串，answer为从0开始的整数索引。\n"
+            + "修订要求：" + json.dumps(kwargs["constraints"], ensure_ascii=False)
+            + "\n原稿：" + json.dumps(kwargs["existing_candidate"], ensure_ascii=False)
+        )
+        patch = await _generate_review_json(llm, prompt, max_tokens=3000)
+        value = _apply_teaching_edits(kwargs["existing_candidate"], patch)
+        if not isinstance(value.get("pages"), list) or len(value["pages"]) != page_count:
+            raise PictureBookError("修订稿页数与请求不符，请重新生成。")
+        validate_picture_book({**value, "topic": topic})
+        return _readable_storyboard(value, quiz_count=quiz_count)
+
+    try:
+        quiz_goal = "已有测评题的答案正确。" if quiz_count else "本稿不含测评，用户未要求时无需增加。"
+        gate = await run_content_quality_gate(
+            kind=KIND_PICTURE_BOOK, candidate=candidate, topic=topic,
+            learning_goal=f"{grade}教学绘本；正文与知识便签正确，满足用户的具体讲解要求。{quiz_goal}",
+            revise=revise if allow_revision else None, max_rounds=3 if allow_revision else 1,
+        )
+    except Exception as exc:
+        logger.warning("Picture book teaching review unavailable: %s", type(exc).__name__)
+        raise PictureBookError("教学内容检查暂未完成，请重试；这版尚未作为成品保存。") from exc
+    if gate.get("status") != "passed":
+        issues = gate.get("issues") or []
+        reason = next((str(issue.get("description") or "") for issue in issues
+                       if issue.get("severity") in {"high", "blocking"}), "")
+        raise PictureBookError("教学内容尚未通过检查：" + (reason or str(gate.get("summary") or "请重试生成。"))[:500])
+    if len((gate.get("candidate") or {}).get("pages") or []) != page_count:
+        raise PictureBookError("教学内容检查后的页数不符，请重试。")
+    return gate
+
+
+async def review_picture_book_storyboard(*, story: dict[str, Any], topic: str,
+                                        difficulty: str = "middle") -> dict[str, Any]:
+    """Use the shared content gate before spending time on illustrations."""
+    if len(json.dumps(story, ensure_ascii=False).encode("utf-8")) > 100_000:
+        raise PictureBookError("绘本脚本超过检查上限。")
+    validate_picture_book({**story, "topic": topic})
+    story = _readable_storyboard(story, quiz_count=len(story.get("quiz") or []))
+    grade = {"elementary": "小学", "middle": "初中", "high": "高中"}.get(difficulty, difficulty)
+    gate = await _check_teaching_content(story, topic=topic, grade=grade, allow_revision=True)
+    accepted = gate["candidate"]
+    revised = {**story, **{key: accepted.get(key) for key in ("title", "summary", "thinking_question", "quiz")}}
+    revised["pages"] = [{**old, **new} for old, new in zip(story["pages"], accepted["pages"])]
+    return {"story": revised, "content_quality": quality_receipt(gate)}
 
 
 def _assert_storable(book: dict[str, Any]) -> None:
@@ -339,6 +487,8 @@ async def save_picture_book(
     two copies of one book.
     """
     book = validate_picture_book(payload)
+    if book.get("storyboard_degraded"):
+        raise PictureBookError("通用模板没有完成当前主题的教学内容，不能保存为成品。")
     client_ref = _client_reference(payload)
 
     if client_ref:
@@ -352,12 +502,42 @@ async def save_picture_book(
             if str(dict(raw or {}).get("client_ref") or "") == client_ref:
                 stored = await db.get(GeneratedItem, row_id)
                 if stored is not None:
+                    if dict((stored.raw_data or {}).get("content_quality") or {}).get("verdict") != "pass":
+                        raise PictureBookError("这份旧稿尚未通过教学内容检查，请重新生成后保存。")
                     return stored
+
+    # Browser receipts are not authority: review the actual final text before
+    # storing it. Do not revise here, because the illustrations already exist.
+    gate = await _check_teaching_content(
+        book, topic=book.get("topic") or book["title"],
+        grade=book.get("grade_text") or book.get("difficulty") or "", allow_revision=True,
+    )
+    accepted = gate["candidate"]
+    updated = validate_picture_book({**book, **accepted, "pages": [
+        {**old, **new} for old, new in zip(book["pages"], accepted["pages"])
+    ]})
+    text_keys = ("title", "content", "line", "fact")
+    changed = any(updated.get(key) != book.get(key) for key in ("title", "summary", "thinking_question", "quiz")) or any(
+        any(old.get(key) != new.get(key) for key in text_keys)
+        for old, new in zip(book["pages"], updated["pages"])
+    )
+    if changed and (book.get("cover_image") or any(page.get("image_url") for page in book["pages"])):
+        updated["cover_image"] = None
+        for page in updated["pages"]:
+            page["image_url"] = None
+            page["image_fallback_reason"] = "TEXT_REVISED"
+        updated["illustration_note"] = "正文已按审核修订，原插图待重新核对。"
+    book = updated
+    receipt = quality_receipt(gate)
+    book["content_quality"] = receipt
 
     # Illustrations leave the book before it is stored: the read path truncates
     # long strings, and a book that keeps its pictures inline would come back as
     # unparseable JSON. Failures here are recorded per illustration, not raised.
     book = _extract_images(book)
+    unillustrated = sum(1 for page in book["pages"] if not page.get("image_url"))
+    book["delivery_status"] = "partial" if unillustrated or not book.get("cover_image") else "ready"
+    book["unillustrated_pages"] = unillustrated
     _assert_storable(book)
 
     now = datetime.now(timezone.utc)
@@ -377,7 +557,9 @@ async def save_picture_book(
         content=json.dumps(book, ensure_ascii=False),
         raw_data={
             "kind": KIND,
-            "status": "ready",
+            "status": book["delivery_status"],
+            "content_quality": receipt,
+            "unillustrated_pages": unillustrated,
             "thread_id": str(thread_id or ""),
             "client_ref": client_ref or None,
             "book_digest": digest,
@@ -391,7 +573,18 @@ async def save_picture_book(
     )
     db.add(item)
     await db.flush()
-    await ensure_initial_version(db, item)
+    version = await ensure_initial_version(db, item)
+    await create_trusted_review(
+        db, user_id=user_id, artifact_id=item.id,
+        request=CreateArtifactReviewRequest(
+            artifact_version_id=version.id, version_digest=f"sha256:{version.content_digest}",
+            round=1, reviewer_role="PLATFORM_REVIEWER", verdict="PASS",
+            scores=receipt.get("scores") or {},
+            safe_summary="绘本正文已完成教学内容检查；插图交付状态另行显示。",
+            issues=[], preserve=[], idempotency_key=f"picture-book:{item.id}:{version.id}:content-review",
+        ),
+        provider="darya-content-quality-gate",
+    )
     await db.commit()
     await db.refresh(item)
     return item
