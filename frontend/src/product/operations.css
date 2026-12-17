@@ -1,0 +1,161 @@
+.opsBar,
+.opsFilters,
+.opsPager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.opsBar {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.opsFilters input,
+.opsFilters select {
+  min-width: 0;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: white;
+  border: 1px solid #d6e1dd;
+  border-radius: 8px;
+}
+.opsFilters input {
+  flex: 1;
+  width: min(245px, 40vw);
+}
+.opsPager {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.operations > p:not(.blank) {
+  margin-bottom: 14px;
+}
+.opsRow {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(125px,1fr) minmax(180px,1.4fr) minmax(120px,1fr) 60px 16px;
+  gap: 14px;
+  padding: 16px 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.opsRow:hover {
+  background: var(--pale);
+}
+.opsRow-review {
+  grid-template-columns: 1.4fr 1fr 60px 16px;
+}
+.opsRow small {
+  display: block;
+  margin-top: 4px;
+}
+.opsRow > span,
+.operations [role="status"],
+.opsDialog [role="status"] {
+  color: var(--teal);
+  font-weight: 600;
+}
+.opsRow > .opsFlag {
+  color: #ac4d19;
+}
+.opsPreview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.opsDialog {
+  overscroll-behavior: contain;
+  width: min(650px, 94vw);
+  overflow-wrap: anywhere;
+}
+.opsDialog h2 {
+  min-width: 0;
+}
+.opsDialog .spread {
+  margin-bottom: 12px;
+}
+.opsDialog .actions {
+  margin-top: 4px;
+}
+.opsExcerpt {
+  background: var(--mist);
+  padding: 14px 16px;
+  border-radius: 10px;
+  margin: 12px 0;
+}
+.opsDialog p {
+  white-space: pre-wrap;
+}
+.opsDialog .opsMessage {
+  padding: 12px 0;
+  color: var(--ink);
+}
+.opsDialog summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.opsExcerpt p {
+  margin: 0 0 10px;
+  color: var(--ink);
+}
+.opsDialog .opsDanger {
+  background: #a13e25;
+  border-color: #873018;
+}
+.opsDialog [role="alert"],
+.operations [role="alert"] {
+  color: #a13e25;
+}
+@media (max-width: 800px) {
+  .opsRow {
+    position: relative;
+    grid-template-columns: 1fr;
+    padding: 14px 22px 14px 0;
+    gap: 7px;
+  }
+  .opsRow > div:first-child {
+    padding-right: 66px;
+  }
+  .opsRow > span {
+    position: absolute;
+    top: 16px;
+    right: 0;
+  }
+  .opsRow > svg {
+    position: absolute;
+    top: 55%;
+    right: 0;
+  }
+  .opsRow small {
+    display: inline-block;
+    margin: 0 0 0 6px;
+  }
+  .opsRow-review small {
+    display: block;
+    margin: 2px 0 0;
+  }
+  .opsFilters {
+    width: 100%;
+  }
+  .opsFilters .switch {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .opsFilters .switch button {
+    padding: 6px;
+    flex: 1;
+    text-align: center;
+  }
+  .opsFilters input {
+    width: 100px;
+  }
+  .opsFilters input,
+  .opsFilters select {
+    padding-inline: 6px;
+  }
+  .opsDialog .dialogBody {
+    padding: 16px;
+  }
+}

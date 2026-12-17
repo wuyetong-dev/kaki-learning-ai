@@ -1,0 +1,56 @@
+/* 三块静态纹理，分别控制木纤维、板面细砂和粉笔落粉。与播放进度无关。 */
+.slate, .cls {
+  --ebony-fibre: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192' preserveAspectRatio='none'%3E%3Cfilter id='n' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.12' numOctaves='4' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.76 0 0 0 -.10   .55 0 0 0 -.09   .36 0 0 0 -.055   0 0 0 0 .42'/%3E%3C/filter%3E%3Crect width='192' height='192' filter='url(%23n)'/%3E%3C/svg%3E");
+  --slate-grit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192' preserveAspectRatio='none'%3E%3Cfilter id='n' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.51' numOctaves='2' seed='57' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1   0 0 0 0 1   0 0 0 0 .96   .19 0 0 0 -.082'/%3E%3C/filter%3E%3Crect width='192' height='192' filter='url(%23n)'/%3E%3C/svg%3E");
+  --chalk-fleck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192' preserveAspectRatio='none'%3E%3Cfilter id='n' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.48' numOctaves='2' seed='21' stitchTiles='stitch'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='table' tableValues='.19 .24 .56 .95 1 1 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='192' height='192' filter='url(%23n)'/%3E%3C/svg%3E");
+  --lesson-board:
+    var(--slate-grit) 0 0 / 192px 192px,
+    var(--slate-grit) center / 935px 134px,
+    radial-gradient(ellipse 48% 25% at 66% 69%, #e4dbcf08, transparent),
+    radial-gradient(ellipse 78% 88% at 35% 32%, #262a29, #191c1b 62%, #101212);
+  --slate-inset: inset 0 0 0 1px #0c0c0c, inset 2px 5px 14px #030303a6,
+    inset -2px -1px 6px #0004, 0 1px 1px #cb926266;
+  --ebony-bevel: #ffe8b957, #26130da3 1px, #fff3c52e 2px, transparent 25%,
+    #180e0b47 68%, #0007 75%, #e9b27840 81%, #34201488 89%, #110b08cc;
+}
+
+/* 横边与竖边按木料的实际方向取纹，四角作斜接。 */
+.slate, .cls__stage, .cls__zoomInner {
+  border-radius: 2px;
+  background:
+    linear-gradient(to bottom, var(--ebony-bevel)) top / 100% var(--edge) no-repeat,
+    linear-gradient(to top, var(--ebony-bevel)) bottom / 100% var(--edge) no-repeat,
+    var(--ebony-fibre) top left / 1080px 64px,
+    linear-gradient(131deg, #21150f, #402c20 16%, #201310 47%, #37241b 86%, #201411);
+  box-shadow: 0 1px 1px #130b07c4, -1px 3px 4px #170e0a61,
+    -6px 11px 18px var(--room-shadow), -11px 23px 28px var(--line);
+}
+.slate::after, .cls__stage::after, .cls__zoomInner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  --far: calc(100% - var(--edge));
+  clip-path: polygon(0 0, var(--edge) var(--edge), var(--edge) var(--far), 0 100%, 0 0,
+    100% 0, 100% 100%, var(--far) var(--far), var(--far) var(--edge), 100% 0);
+  background:
+    linear-gradient(to right, var(--ebony-bevel)) left / var(--edge) 100% no-repeat,
+    linear-gradient(to left, var(--ebony-bevel)) right / var(--edge) 100% no-repeat,
+    var(--ebony-fibre) center / 64px 1080px,
+    linear-gradient(164deg, #332016, #201510 41%, #37251a 78%, #211712);
+}
+
+.slate::before, .cls__surface, .cls__zoomInner > div {
+  background: var(--lesson-board);
+  box-shadow: var(--slate-inset);
+}
+
+/* 只给板书施加颗粒。按钮、文字输入和手记保持锐利。 */
+.slate__opening :is(h2, p), .slate__first p, .slate__today h2,
+.cls__gate :is(h2, p), .cls__surface .practice-verse p {
+  mask-image: var(--chalk-fleck);
+  mask-size: 192px 192px;
+  -webkit-text-stroke: .016em currentColor;
+  text-shadow: 0 0 .06em #fff3, .01em .02em .03em #fff2;
+}

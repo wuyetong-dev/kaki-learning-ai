@@ -1,115 +1,54 @@
-# KAKI Learning AI · 个性化 AI 学习平台
+# 柿子智学
 
-> 一个多智能体驱动的学习系统：对话式学习 + 自适应学习路线 + 沉浸式冒险游戏 + 教学视频生成 + 完整管理后台。
+《基于大模型的智能伴学系统的设计与实现》面向大学生课后语文自主学习。学生可以导入自己的讲义和课件，安排每日学习时间，在课堂上随时提问，再根据作答结果调整后续练习。
 
-**这个项目的核心不是"接个大模型做个聊天框"，而是解决一个问题：怎么让 AI 真的知道一个学生现在卡在哪。**
+## 在 Windows 上启动
 
-前端 React 18 + Vite + TypeScript + Ant Design，后端 FastAPI + Python，
-深度集成 DeepSeek 等 LLM。双主题视觉体系（柿子暖纸 / 海岸蓝灰）。
-
----
-
-## 核心功能
-
-| 模块 | 说明 |
-|---|---|
-| **AI 对话学习** | 多轮对话辅导，支持上传资料、OCR、语音输入 |
-| **个性化学习路线** | 依据学习状态动态规划，证据驱动调整——能回答"为什么这样学" |
-| **沉浸式冒险学习** | 场景化游戏机制：动态地点、自由选路、答错补救、Boss 挑战、奖励结算 |
-| **画图对话学习** | 注册画像引导 + 绘本式学习对话 |
-| **教学视频生成** | 云端文生视频、代码实验室 |
-| **搜索与证据** | 学习资料检索，回答附「资料依据」卡片，来源可溯 |
-| **管理后台** | 用户、学习质量、任务下发、公告、系统状态与审计 |
-| **双主题** | KAKI（柿子暖纸）与 Ocean（海岸蓝灰）两套视觉体系 |
-
-## 快速开始
-
-**环境要求**：Python 3.11、Node.js 20+
-
-### 一键启动（Windows）
+准备 64 位 Python 3.11、Node.js 22.13 或更高版本和 npm。首次使用在项目根目录打开 PowerShell。
 
 ```powershell
-.\start.ps1      # 首次会自动建虚拟环境、装依赖，完成后打开 http://127.0.0.1:5174/
-.\stop.ps1       # 关闭服务
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\python.exe -m pip install -r backend\requirements.txt
+npm.cmd --prefix frontend ci --registry=https://registry.npmjs.org --replace-registry-host=always
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -NoBrowser
 ```
 
-### 手动启动
+打开 [学生首页](http://127.0.0.1:5174/darya)。启动器运行 Vite 与 FastAPI，后端优先使用 8001 端口，必要时改用 18001。[健康检查](http://127.0.0.1:5174/api/health) 应返回 `kaki-edu-2` 和 `isolated=false`。
 
-```bash
-# 后端
-cd backend
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python app.py
+在本机双击 **打开产品管理端.cmd**，浏览器会通过一次性授权进入管理端。可查看使用统计、处理反馈、管理账号和公共资料、抽查教学内容及核对服务用量。
 
-# 前端
-cd frontend
-npm install
-npm run dev
+## 学习流程
+
+1. 在首页选择「读这首诗」体验《泊船瓜洲》，或进入「我的课程」选课、上传课件。注册可保留本次访客进度。
+2. 在「学习计划」核对章节、重点、空闲时段和截止日期，确认后从首页开始今日任务。
+3. 进入课堂后点击「开始上课」。可暂停、切换字幕、放大板书，用文字或语音向先生提问。再次进入可接着上次的位置学习。
+4. 交卷后，在「学习记录」中查看原答、讲评和待复习的内容。使用提示后可以再独立练习。
+
+## 配置模型与语音
+
+在运行启动器之前为后端进程设置环境变量。凭据保存在本机。
+
+| 配置 | 用途 |
+| --- | --- |
+| `DOT_LLM_BASE` | OpenAI 兼容服务的 API 根路径，默认 `http://127.0.0.1:19101/v1` |
+| `DOT_LLM_MODEL` | 服务支持的模型名，默认 `deepseek-v4.1-flash` |
+| `DOT_LLM_API_KEY` | 按模型服务要求设置访问密钥 |
+| `KAKI_SENSEVOICE_DIR` | 本机语音识别模型目录，默认 `.runtime/asr-sensevoice` |
+| `KAKI_ASR_ENGINE` 和 `KAKI_WHISPER_MODEL` | 设为 `whisper` 时使用本机已缓存的 Whisper 模型，可指定模型名或目录 |
+
+个性化备课、答疑和智能评阅依赖模型服务。网关需支持 `/chat/completions` 和 `/models`。部分环节在服务不可用时提供本地讲解或课内选择题。
+
+麦克风转写需要在本机准备 [SenseVoiceSmall 2024-07-17 INT8](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html) 的 `model.int8.onnx` 与 `tokens.txt`，文件校验值见 [transcription.py](backend/edu/transcription.py)。也可使用已缓存的 Whisper。语音朗读优先使用在线 edge-tts，本机语音备用方案需要 Windows 简体中文语音和 PATH 中的 FFmpeg。
+
+## 数据与测试
+
+程序首次启动时创建 `backend/data/kaki-v2/learning.db`。账号、课件内容、计划、提交记录、语音缓存和本机配置保存在本地。运行隔离实例可在启动命令末尾加 `-Isolated`，使用 5175、18002 和独立的 `.runtime/edu-test` 目录。
+
+```powershell
+npm.cmd --prefix frontend run build
+Push-Location backend
+..\.venv311\Scripts\python.exe -X utf8 -B -m unittest discover -s tests -p "test_edu_*.py"
+Pop-Location
 ```
 
-### 配置
-
-复制 `.env.example` 为 `.env`，填入：
-
-| 变量 | 说明 |
-|---|---|
-| `SECRET_KEY` | 强随机字符串，至少 32 位 |
-| `DEEPSEEK_API_KEY` | 到 [platform.deepseek.com](https://platform.deepseek.com) 获取 |
-| `MODE` | 开发用 `development`，正式用 `production` |
-
-> ⚠️ 密钥只放 `.env`，不要写进源码或提交到版本库。
-
-## 架构
-
-```
-kaki-learning-ai/
-├── backend/                    # FastAPI
-│   ├── app.py                  # 入口
-│   ├── agents/                 # 智能体层
-│   ├── routers/                # API 路由
-│   ├── services/               # 业务服务
-│   │   ├── blackboard/         # 黑板协作（多智能体共享工作区）
-│   │   └── ...
-│   ├── game_agent/             # 冒险学习的游戏智能体
-│   ├── graph/                  # 学习状态图
-│   ├── schemas/                # Pydantic 模型
-│   ├── database/               # 数据访问
-│   └── skills/                 # 能力扩展
-├── frontend/
-│   ├── src/
-│   │   ├── features/           # 功能模块
-│   │   │   ├── tide/           # 对话主界面
-│   │   │   └── blackboard/     # 黑板教学板
-│   │   ├── admin/              # 管理后台页面
-│   │   ├── components/         # 通用组件
-│   │   ├── layouts/            # 布局
-│   │   ├── stores/             # 状态管理
-│   │   └── api/                # 接口封装
-│   └── public/
-│       └── ai-workspace/       # 学习工作区（冒险场景、角色立绘、脚本）
-└── *.ps1                       # 启动/诊断/健康检查脚本
-```
-
-## 设计要点
-
-**多智能体黑板协作**
-`services/blackboard/` 是一块共享工作区：多个智能体在上面写各自的中间结论，彼此可读。
-一个好答案往往需要「出题者」「解题者」「讲解者」三种角色分头干活再合流，黑板是它们握手的地方。
-
-**学习路线的可解释性**
-路线不是一次性生成的静态清单。学生每答一次，状态图（`graph/`）就更新一次，
-路线跟着调整。关键是每一步调整都能说清楚依据——不然学生只会觉得「AI 又在胡说」。
-
-**沉浸式冒险不是贴皮**
-`game_agent/` 独立于对话系统：地点解锁、选路分支、答错后的补救剧情、Boss 战的难度曲线，
-都是用它自己的状态机跑的。学习内容通过接口注入，不是把题目硬编码在关卡里。
-
-## 开发者文档
-
-见 `AGENTS.md`（工程约定与模块边界）。
-
-## 许可
-
-MIT
+前端入口在 [frontend/src/main.tsx](frontend/src/main.tsx)，学生端和管理端分别加载。后端入口在 [backend/app_edu.py](backend/app_edu.py)。[课件分段](backend/edu/material_plan.py)、[学期排课](backend/edu/semester_planner.py)和[简答题评阅](backend/edu/open_practice.py)实现了从资料到计划、从作答到复习的主要逻辑。

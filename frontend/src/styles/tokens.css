@@ -1,0 +1,134 @@
+/* 柿子智学 · 设计令牌
+   方向是「静」不是「空」：粉白墙的细微粉质、黑板哑黑、墨色字、少量柿红状态。
+   所有页面只许引用这里的变量，不许在业务样式里写死颜色。 */
+
+:root {
+  --study-scene: url('/assets/academy/study-desk-v2.png');
+  --brand-fruit: url('/assets/academy/persimmon-ink-v1.png');
+  /* 墙与纸 */
+  --wall: #efeee8;
+  --wall-edge: #e0e1da;
+  --paper: #fffdf8;
+  --paper-2: #fbf6ec;
+  --paper-veil: rgba(255, 253, 248, 0.72);
+  --char: #292d2b;
+  --peach: #e3d8c6;
+  --page: linear-gradient(115deg,var(--wall-edge),var(--wall) 30%,var(--paper));
+  --control: #34413b;
+  --control-bar: #302823f2;
+  --control-rim: #d4ba8e99;
+  --action: #90402e;
+  --action-hover: #713123;
+  --recording: #ab3022;
+  --glass: linear-gradient(117deg,#fffffdf7,#faf8efd9);
+  --chalk-link: #f4c39c;
+  --chalk-highlight: #ffc69d;
+  --room-shadow: #29221542;
+
+  /* 墨 */
+  --ink: #272520;
+  --ink-2: #4b463c;
+  --ink-3: #7b7466;
+  --ink-4: #a49c8c;
+  --ink-5: #c3bbab;
+
+  /* 线 */
+  --line: rgba(39, 37, 32, 0.11);
+  --line-soft: rgba(39, 37, 32, 0.06);
+  --line-strong: rgba(39, 37, 32, 0.18);
+
+  /* 柿红：只用于状态与行动点，绝不大面积铺 */
+  --persimmon: #b0522c;
+  --persimmon-deep: #8f3f1f;
+  --persimmon-bright: #c25f31;
+  --persimmon-wash: #f4e2d3;
+  --persimmon-wash-2: #fbf0e6;
+
+  /* 黑板 */
+  --board: #1f2b25;
+  --board-edge: #16201b;
+  --chalk: #f2f4ee;
+
+  /* 语义 */
+  --ok: #4f7052;
+  --ok-wash: #e8efe4;
+  --warn: #a3652b;
+  --warn-wash: #f7ebd8;
+
+  /* 尺寸节奏 */
+  --r-control: 4px;
+  --r-xs: 8px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+
+  /* 阴影：几乎看不见，只托一层空气 */
+  --sh-1: 0 1px 2px rgba(60, 45, 30, 0.04);
+  --sh-2: 0 1px 2px rgba(60, 45, 30, 0.04), 0 10px 26px -18px rgba(60, 45, 30, 0.22);
+  --sh-3: 0 2px 6px rgba(60, 45, 30, 0.06), 0 24px 56px -30px rgba(60, 45, 30, 0.32);
+
+  /* 字体 */
+  --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --sans: "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --chalk-font: "KaiTi", "STKaiti", "Kaiti SC", "楷体", "Noto Serif SC", serif;
+
+  --nav-h: 64px;
+  --nav-h-m: 56px;
+  --tab-h: 62px;
+  --gutter: 40px;
+}
+
+:root[data-theme="pink"] {
+  --wall: #faae97;
+  --wall-edge: #ffdeca;
+  --paper: #fff9f3;
+  --paper-2: #f8eae0;
+  --paper-veil: #fff9f3bf;
+  --char: #33201a;
+  --peach: #ffc2ac;
+  --page: linear-gradient(120deg,#ffdfce,#fff7ee 43%,#fff9f2);
+  --control: #52342b;
+  --action: #994631;
+  --action-hover: #7d3524;
+  --glass: linear-gradient(117deg,#fffaf6ed,#fff5f1de);
+  --chalk-link: #ffc299;
+  --chalk-highlight: #ffaf92;
+  --room-shadow: #4c170e5e;
+}
+
+:root[data-theme="celadon"] {
+  --wall: #bbdcdc;
+  --wall-edge: #cce4e3;
+  --paper: #f7fcfb;
+  --paper-2: #eaf5f4;
+  --paper-veil: #f7fcfbbf;
+  --char: #1d3639;
+  --peach: #b6d8d7;
+  --ink: #203739;
+  --ink-2: #354f52;
+  --ink-3: #536f71;
+  --line: #163a3b24;
+  --line-strong: #163a3b38;
+  --persimmon: #306970;
+  --persimmon-deep: #1c5359;
+  --persimmon-bright: #367780;
+  --persimmon-wash: #cbe6e5;
+  --persimmon-wash-2: #e2f2f2;
+  --control: #26494a;
+  --control-bar: #1e3232f2;
+  --control-rim: #acd1c8a3;
+  --action: #326367;
+  --action-hover: #204e52;
+  --glass: linear-gradient(117deg,#f8fffff5,#e9f7f5de);
+  --chalk-link: #ace1e1;
+  --chalk-highlight: #94d6dc;
+  --room-shadow: #153d464a;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --gutter: 18px;
+  }
+}

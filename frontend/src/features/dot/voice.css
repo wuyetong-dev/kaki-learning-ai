@@ -1,0 +1,34 @@
+[data-voice] {
+  position: relative;
+  background: var(--action);
+  color: var(--paper);
+  border-radius: var(--r-control);
+  box-shadow: inset 0 0 0 1px var(--control-rim), var(--sh-1);
+}
+[data-voice=ready]:enabled:hover { background: var(--action-hover); }
+[data-voice=recording] { background: var(--recording); }
+[data-speech=speaking]::after {
+  content: '';
+  position: absolute;
+  inset: auto 30% 11%;
+  border-bottom: 2px solid currentColor;
+  pointer-events: none;
+}
+[data-voice=upload] svg, [data-voice=request] svg { animation: listening 1.2s linear infinite; }
+@keyframes listening { to { transform: rotate(360deg); } }
+.voice-hint {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 12px);
+  max-width: min(260px, 82vw);
+  width: max-content;
+  padding: 8px 14px;
+  color: var(--paper);
+  background: var(--control-bar);
+  border-radius: var(--r-control);
+  box-shadow: inset 0 0 0 1px var(--control-rim), var(--sh-1);
+  font: 14px/1.5 var(--sans);
+  white-space: normal;
+}

@@ -1,0 +1,352 @@
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--wall);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.72;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 粉白墙的细微粉质：一层几乎看不见的颗粒，只在凑近时才有手感 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.5;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.055'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: multiply;
+}
+
+/* 与原场景共用背景几何，宽屏拉伸或窄屏裁切时仍能对准书案。 */
+:root:not([data-theme="pink"]) .meeting::before,
+:root:not([data-theme="pink"]) .cls::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: inherit;
+  filter: url(#study-wall);
+  clip-path: polygon(0 0,100% 0,100% 84.6%,96.5% 82.75%,0 82.75%);
+}
+
+.study-sign {
+  position:absolute;
+  z-index:4;
+  pointer-events:none;
+  bottom:17.1%;
+  right:2.7%;
+  width:17.6%;
+  height:min(8.5cqw,14dvh);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:.34em;
+  white-space:nowrap;
+  font:600 min(2.3cqw,3.6dvh)/1 var(--chalk-font);
+  letter-spacing:.04em;
+  color:#30231c;
+  background:linear-gradient(118deg,#f7edd8,#fffaf0 50%,#efdfc2);
+  border:clamp(3px,.36cqw,6px) solid #382118;
+  border-radius:2px;
+  outline:1px solid #a4835080;
+  outline-offset:-.34em;
+  box-shadow:inset 1px 1px 5px #512f2129, -4px 7px 10px #38201940;
+}
+.study-sign::before {
+  content:'';
+  width:1.78em;
+  height:1.78em;
+  background:var(--brand-fruit) center/contain no-repeat;
+}
+.study-sign::after {
+  content:'';
+  position:absolute;
+  top:calc(100% + .1em);
+  width:108%;
+  height:.32em;
+  border-radius:2px;
+  background:linear-gradient(#704835,#301c14 42%,#170f0b);
+  box-shadow:0 3px 4px #1e0f0b80;
+}
+
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .study-sign { display:none; }
+  :root:not([data-theme="pink"]) .cls::after {
+    clip-path: inset(0 0 17.25%);
+  }
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ol,
+ul {
+  margin: 0;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+::selection {
+  background: var(--persimmon-wash);
+  color: var(--persimmon-deep);
+}
+
+:focus-visible {
+  outline: 2px solid var(--persimmon);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* ---------- 排版 ---------- */
+
+.sh-serif {
+  font-family: var(--serif);
+}
+
+.sh-h1 {
+  font-family: var(--serif);
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.34;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.sh-h2 {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
+.sh-h3 {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.sh-meta {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+
+.sh-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 面 ---------- */
+
+.sh-card {
+  background: var(--paper);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-1);
+}
+
+.sh-card-quiet {
+  background: var(--paper-veil);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+}
+
+/* ---------- 按钮 ---------- */
+
+.sh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--r-control);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color .16s, color .16s, border-color .16s;
+}
+
+.sh-btn--primary {
+  background: var(--action);
+  color: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--sh-1);
+}
+
+.sh-btn--primary:enabled:hover {
+  background: var(--action-hover);
+}
+
+.sh-btn--primary:disabled {
+  background: var(--ink-5);
+  color: var(--ink);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.sh-btn--ghost {
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+}
+
+.sh-btn--ghost:enabled:hover {
+  border-color: var(--ink-3);
+  background: var(--paper-2);
+}
+
+.sh-btn--quiet {
+  background: var(--paper-2);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.sh-btn--quiet:enabled:hover {
+  background: var(--persimmon-wash-2);
+  color: var(--persimmon-deep);
+}
+
+.sh-btn--sm {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.sh-btn--lg {
+  height: 46px;
+  padding: 0 24px;
+  font-size: 15.5px;
+}
+
+/* ---------- 小标 ---------- */
+
+.sh-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-xs);
+  background: var(--paper-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.sh-tag--wash {
+  background: var(--persimmon-wash-2);
+  color: var(--persimmon-deep);
+}
+
+.sh-tag--ok {
+  background: var(--ok-wash);
+  color: var(--ok);
+}
+
+/* ---------- 工具 ---------- */
+
+.sh-rule {
+  height: 1px;
+  background: var(--line-soft);
+  border: 0;
+  margin: 0;
+}
+
+.sh-eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: none;
+  color: var(--ink-4);
+}
+
+.sh-clamp-1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sh-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sh-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

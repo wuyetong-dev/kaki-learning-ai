@@ -1,71 +1,30 @@
-# Web framework
+# Python 3.11, Windows x64
 fastapi==0.104.1
 starlette==0.27.0
-uvicorn[standard]==0.24.0
-python-multipart==0.0.6
-
-# LangGraph and LangChain (fix: 0.0.55 + 0.1.0 had langchain-core mutex conflict)
-langgraph==0.2.0
-langchain==0.2.0
-# langchain-core is pulled by langgraph 0.2.0 (>=0.2.27,<0.3)
-
-# Database - PostgreSQL (prod) + SQLite (dev)
-sqlalchemy[asyncio]==2.0.23
-asyncpg==0.29.0
-aiosqlite==0.19.0
-alembic==1.13.0
-
-# Redis cache and session management
-redis==5.0.1
-hiredis==2.2.3
-
-# HTTP client
+uvicorn==0.24.0
 httpx==0.25.2
+python-multipart==0.0.20
+bcrypt==4.0.1
+pydantic==2.13.4
+langgraph==0.2.0
+langgraph-checkpoint==1.0.12
+langchain-core==0.2.43
 
-# Auth and crypto
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-bcrypt==5.0.0
-
-# Config
-python-dotenv==1.0.1
-pydantic>=2.8,<3
-pydantic-settings==2.1.0
-
-# Async
-aiofiles==23.2.1
-
-# iFlyTek Spark official SDK (handles auth automatically)
-spark-ai-python>=0.4.5
-
-# Vector database
-pymilvus>=3.0.0
-
-# OSS object storage
-minio>=7.2.7
-
-# Numeric computing (for vectors and OCR)
-numpy==1.26.4
-
-# Unified AI workspace input adapters (real local OCR + ASR)
-rapidocr-onnxruntime==1.4.4
+# Course materials, OCR and timetable import
+Pillow==13.0.0
+numpy==2.4.6
 opencv-python==4.11.0.86
-faster-whisper==1.2.1
-Pillow>=10.0.0
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.27.0
+PyMuPDF==1.23.8
+python-docx==1.1.0
+python-pptx==0.6.23
+lxml==6.1.1
 
-# Shared workspace material parsers
-pdfplumber>=0.10.0
-PyMuPDF>=1.23.0
-python-docx>=1.1.0
+# Speech
 edge-tts==7.3.1
-
-# Editable PPTX export for the dual-theme presentation contract
-# (services/workspace_presentations.py imports pptx at export time)
-python-pptx==1.0.2
-
-# Tests
-pytest==7.4.4
-pytest-asyncio==0.23.8
-
-# FSRS spaced-repetition scheduler (MIT, open-spaced-repetition/py-fsrs)
-fsrs
+aiohttp==3.14.1
+yarl==1.24.2
+av==18.1.0
+faster-whisper==1.2.1
+sherpa-onnx==2.0.4

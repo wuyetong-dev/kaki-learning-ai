@@ -1,114 +1,33 @@
-import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, type UserConfig } from 'vite';
 
-const vendorManualChunks = (id: string) => {
-  if (!id.includes('node_modules')) {
-    return undefined;
+// start.ps1 显式传入端口。已经打开的开发入口也可以接上同一个学习服务。
+async function apiPort() {
+  if (process.env.KAKI_API_PORT) return process.env.KAKI_API_PORT;
+  try {
+    const response = await fetch('http://127.0.0.1:18001/api/health', {signal: AbortSignal.timeout(1000)});
+    const info = response.ok && await response.json();
+    if (info?.version === 'kaki-edu-2' && info.isolated === false) return '18001';
+  } catch {
+    // 日常服务通常只监听默认端口。
   }
-  if (
-    id.includes('node_modules\\react\\') ||
-    id.includes('node_modules/react/') ||
-    id.includes('node_modules\\react-dom\\') ||
-    id.includes('node_modules/react-dom/') ||
-    id.includes('node_modules\\react-router') ||
-    id.includes('node_modules/react-router') ||
-    id.includes('node_modules\\scheduler\\') ||
-    id.includes('node_modules/scheduler/')
-  ) {
-    return 'vendor-react';
-  }
-  if (
-    id.includes('node_modules\\antd\\') ||
-    id.includes('node_modules/antd/') ||
-    id.includes('node_modules\\@ant-design\\') ||
-    id.includes('node_modules/@ant-design/') ||
-    id.includes('node_modules\\rc-') ||
-    id.includes('node_modules/rc-') ||
-    id.includes('node_modules\\@rc-component\\') ||
-    id.includes('node_modules/@rc-component/')
-  ) {
-    return 'vendor-antd';
-  }
-  if (
-    id.includes('node_modules\\axios\\') ||
-    id.includes('node_modules/axios/') ||
-    id.includes('node_modules\\dayjs\\') ||
-    id.includes('node_modules/dayjs/') ||
-    id.includes('node_modules\\zustand\\') ||
-    id.includes('node_modules/zustand/') ||
-    id.includes('node_modules\\clsx\\') ||
-    id.includes('node_modules/clsx/') ||
-    id.includes('node_modules\\lucide-react\\') ||
-    id.includes('node_modules/lucide-react/')
-  ) {
-    return 'vendor-utils';
-  }
-  if (
-    id.includes('node_modules\\classnames\\') ||
-    id.includes('node_modules/classnames/') ||
-    id.includes('node_modules\\throttle-debounce\\') ||
-    id.includes('node_modules/throttle-debounce/') ||
-    id.includes('node_modules\\stylis\\') ||
-    id.includes('node_modules/stylis/') ||
-    id.includes('node_modules\\@emotion\\') ||
-    id.includes('node_modules/@emotion/') ||
-    id.includes('node_modules\\@babel\\') ||
-    id.includes('node_modules/@babel/') ||
-    id.includes('node_modules\\scroll-into-view-if-needed\\') ||
-    id.includes('node_modules/scroll-into-view-if-needed/') ||
-    id.includes('node_modules\\compute-scroll-into-view\\') ||
-    id.includes('node_modules/compute-scroll-into-view/') ||
-    id.includes('node_modules\\copy-to-clipboard\\') ||
-    id.includes('node_modules/copy-to-clipboard/') ||
-    id.includes('node_modules\\toggle-selection\\') ||
-    id.includes('node_modules/toggle-selection/') ||
-    id.includes('node_modules\\shallowequal\\') ||
-    id.includes('node_modules/shallowequal/') ||
-    id.includes('node_modules\\dom-align\\') ||
-    id.includes('node_modules/dom-align/')
-  ) {
-    return 'vendor-antd-helpers';
-  }
-  // 其余一律交给 Rollup 自动分块。
-  //
-  // 以前这里 return 'vendor-misc'，把 mermaid（100MB 源码）、@excalidraw、cytoscape、
-  // katex、echarts、three 等只被懒加载旧页面用到的重库，和入口真正需要的几个小库
-  // 强行捆成同一个 chunk。结果首页必须下载整个 8MB 的包 —— 这是首屏最大的性能问题。
-  // 自动分块会让"只有懒加载路由才用到"的库留在各自的懒包依赖图里。
-  return undefined;
-};
+  return '8001';
+}
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const proxyTarget = env.VITE_API_PROXY_TARGET || env.VITE_API_BASE_URL;
+export default defineConfig(async ({command}): Promise<UserConfig> => {
+  const port = command === 'serve' ? await apiPort() : '8001';
+  const service = 'http://127.0.0.1:' + port;
   return {
-    base: env.VITE_BASE_PATH || '/',
-    plugins: [react()],
+    appType: 'spa',
+    publicDir: 'public',
     server: {
-      host: true,
+      host: '127.0.0.1',
       port: 5173,
       strictPort: true,
-      proxy: proxyTarget
-        ? {
-            '/api': {
-              target: proxyTarget,
-              changeOrigin: true,
-              ws: false
-            },
-            '/static': {
-              target: proxyTarget,
-              changeOrigin: true
-            }
-          }
-        : undefined
+      proxy: {
+        '/api': { target: service, changeOrigin: false },
+        '/media': { target: service, changeOrigin: false },
+      },
     },
-    build: {
-      chunkSizeWarningLimit: 1000,
-      rollupOptions: {
-        output: {
-          manualChunks: vendorManualChunks
-        }
-      }
-    }
+    build: { outDir: 'dist', emptyOutDir: true },
   };
 });
